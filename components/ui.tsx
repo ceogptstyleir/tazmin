@@ -17,7 +17,10 @@ export function PageHeader({
     <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
         {back ? (
-          <Link href={back.href} className="mb-1 inline-block text-xs text-[var(--muted-foreground)] hover:text-[var(--primary)]">
+          <Link
+            href={back.href}
+            className="mb-1 inline-block text-xs text-[var(--muted-foreground)] hover:text-[var(--primary)]"
+          >
             → {back.label}
           </Link>
         ) : null}
@@ -93,10 +96,22 @@ export function Badge({
     warning: 'bg-amber-50 text-amber-700',
     primary: 'bg-[var(--accent)] text-[var(--accent-foreground)]',
   }[tone]
-  return <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${cls}`}>{children}</span>
+  return (
+    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${cls}`}>
+      {children}
+    </span>
+  )
 }
 
-export function EmptyState({ title, description, action }: { title: string; description?: string; action?: ReactNode }) {
+export function EmptyState({
+  title,
+  description,
+  action,
+}: {
+  title: string
+  description?: string
+  action?: ReactNode
+}) {
   return (
     <div className="card flex flex-col items-center justify-center gap-2 px-6 py-12 text-center">
       <div className="text-3xl">📄</div>
@@ -108,7 +123,11 @@ export function EmptyState({ title, description, action }: { title: string; desc
 }
 
 export function Money({ value, className = '' }: { value: number; className?: string }) {
-  return <span className={`tabular-nums ${value < 0 ? 'text-[var(--destructive)]' : ''} ${className}`}>{formatRial(value)}</span>
+  return (
+    <span className={`tabular-nums ${value < 0 ? 'text-[var(--destructive)]' : ''} ${className}`}>
+      {formatRial(value)}
+    </span>
+  )
 }
 
 export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
@@ -133,7 +152,10 @@ export function ErrorBox({ message }: { message?: string | null }) {
 export function SuccessBox({ message }: { message?: string | null }) {
   if (!message) return null
   return (
-    <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700" role="status">
+    <div
+      className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700"
+      role="status"
+    >
       {message}
     </div>
   )

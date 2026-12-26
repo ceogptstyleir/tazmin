@@ -6,7 +6,14 @@ import { createPurchaseAction } from '@/app/actions/purchases'
 import { ErrorBox, SuccessBox } from '@/components/ui'
 import { paymentMethodLabels, paymentMethods, type PaymentMethod } from '@/lib/domain'
 import { CalcError, computePurchaseLines } from '@/lib/accounting/sale-calc'
-import { formatKg, formatRial, gramsToKgString, parseIntegerInput, parseKgToGrams, parsePercentToBps } from '@/lib/money'
+import {
+  formatKg,
+  formatRial,
+  gramsToKgString,
+  parseIntegerInput,
+  parseKgToGrams,
+  parsePercentToBps,
+} from '@/lib/money'
 import { todayISO } from '@/lib/dates'
 
 type Option = { id: string; name: string }
@@ -152,7 +159,12 @@ export function PurchaseForm({
         accountId: ex.paymentMethod === 'bank' ? ex.accountId || null : null,
         cheque:
           ex.paymentMethod === 'cheque'
-            ? { chequeNo: ex.chequeNo.trim(), bankName: ex.bankName.trim(), bankAccount: '', dueDate: ex.chequeDueDate || date }
+            ? {
+                chequeNo: ex.chequeNo.trim(),
+                bankName: ex.bankName.trim(),
+                bankAccount: '',
+                dueDate: ex.chequeDueDate || date,
+              }
             : null,
       })),
       partners: shareRows
@@ -201,17 +213,33 @@ export function PurchaseForm({
           </label>
           <label className="block">
             <span className="field-label">تاریخ</span>
-            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="field-input" dir="ltr" />
+            <input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className="field-input"
+              dir="ltr"
+            />
           </label>
           {kind === 'storage' ? (
             <>
               <label className="block">
                 <span className="field-label">نام ماشین / بار</span>
-                <input value={lotTitle} onChange={(e) => setLotTitle(e.target.value)} className="field-input" placeholder="مثلاً: ماشین ۱۲ الف — پرتقال تامسون" />
+                <input
+                  value={lotTitle}
+                  onChange={(e) => setLotTitle(e.target.value)}
+                  className="field-input"
+                  placeholder="مثلاً: ماشین ۱۲ الف — پرتقال تامسون"
+                />
               </label>
               <label className="block">
                 <span className="field-label">نام کالای بار</span>
-                <input value={productName} onChange={(e) => setProductName(e.target.value)} className="field-input" placeholder="مثلاً: پرتقال" />
+                <input
+                  value={productName}
+                  onChange={(e) => setProductName(e.target.value)}
+                  className="field-input"
+                  placeholder="مثلاً: پرتقال"
+                />
               </label>
             </>
           ) : null}
@@ -221,7 +249,11 @@ export function PurchaseForm({
       <div className="card p-4">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-sm font-bold">ریز بار خرید</h2>
-          <button type="button" onClick={() => setItems((r) => [...r, emptyItem()])} className="btn-secondary h-9 px-3 text-xs">
+          <button
+            type="button"
+            onClick={() => setItems((r) => [...r, emptyItem()])}
+            className="btn-secondary h-9 px-3 text-xs"
+          >
             ＋ ردیف جدید
           </button>
         </div>
@@ -231,7 +263,11 @@ export function PurchaseForm({
               <div className="mb-2 flex items-center justify-between">
                 <span className="text-xs font-bold text-[var(--muted-foreground)]">ردیف {index + 1}</span>
                 {items.length > 1 ? (
-                  <button type="button" onClick={() => setItems((rows) => rows.filter((r) => r.key !== row.key))} className="text-[11px] text-[var(--destructive)]">
+                  <button
+                    type="button"
+                    onClick={() => setItems((rows) => rows.filter((r) => r.key !== row.key))}
+                    className="text-[11px] text-[var(--destructive)]"
+                  >
                     حذف ردیف
                   </button>
                 ) : null}
@@ -257,27 +293,61 @@ export function PurchaseForm({
                 </label>
                 <label className="block col-span-2">
                   <span className="field-label">شرح</span>
-                  <input value={row.description} onChange={(e) => updateItem(row.key, { description: e.target.value })} className="field-input" />
+                  <input
+                    value={row.description}
+                    onChange={(e) => updateItem(row.key, { description: e.target.value })}
+                    className="field-input"
+                  />
                 </label>
                 <label className="block">
                   <span className="field-label">تعداد / ظرف</span>
-                  <input value={row.count} onChange={(e) => updateItem(row.key, { count: e.target.value })} className="field-input text-left" dir="ltr" inputMode="numeric" />
+                  <input
+                    value={row.count}
+                    onChange={(e) => updateItem(row.key, { count: e.target.value })}
+                    className="field-input text-left"
+                    dir="ltr"
+                    inputMode="numeric"
+                  />
                 </label>
                 <label className="block">
                   <span className="field-label">وزن با ظرف (کیلو)</span>
-                  <input value={row.grossKg} onChange={(e) => updateItem(row.key, { grossKg: e.target.value })} className="field-input text-left" dir="ltr" inputMode="decimal" />
+                  <input
+                    value={row.grossKg}
+                    onChange={(e) => updateItem(row.key, { grossKg: e.target.value })}
+                    className="field-input text-left"
+                    dir="ltr"
+                    inputMode="decimal"
+                  />
                 </label>
                 <label className="block">
                   <span className="field-label">وزن ظرف (کیلو)</span>
-                  <input value={row.tareKg} onChange={(e) => updateItem(row.key, { tareKg: e.target.value })} className="field-input text-left" dir="ltr" inputMode="decimal" />
+                  <input
+                    value={row.tareKg}
+                    onChange={(e) => updateItem(row.key, { tareKg: e.target.value })}
+                    className="field-input text-left"
+                    dir="ltr"
+                    inputMode="decimal"
+                  />
                 </label>
                 <label className="block">
                   <span className="field-label">وزن خالص (کیلو)</span>
-                  <input value={row.netKg} onChange={(e) => updateItem(row.key, { netKg: e.target.value })} className="field-input text-left" dir="ltr" inputMode="decimal" />
+                  <input
+                    value={row.netKg}
+                    onChange={(e) => updateItem(row.key, { netKg: e.target.value })}
+                    className="field-input text-left"
+                    dir="ltr"
+                    inputMode="decimal"
+                  />
                 </label>
                 <label className="block">
                   <span className="field-label">قیمت هر کیلو / هر عدد (ریال)</span>
-                  <input value={row.unitPrice} onChange={(e) => updateItem(row.key, { unitPrice: e.target.value })} className="field-input text-left" dir="ltr" inputMode="numeric" />
+                  <input
+                    value={row.unitPrice}
+                    onChange={(e) => updateItem(row.key, { unitPrice: e.target.value })}
+                    className="field-input text-left"
+                    dir="ltr"
+                    inputMode="numeric"
+                  />
                 </label>
               </div>
             </div>
@@ -293,7 +363,17 @@ export function PurchaseForm({
             onClick={() =>
               setExpenses((rows) => [
                 ...rows,
-                { key: newKey(), title: '', amount: '', expenseDate: date, paymentMethod: 'cash', accountId: bankAccounts[0]?.id ?? '', chequeNo: '', bankName: '', chequeDueDate: date },
+                {
+                  key: newKey(),
+                  title: '',
+                  amount: '',
+                  expenseDate: date,
+                  paymentMethod: 'cash',
+                  accountId: bankAccounts[0]?.id ?? '',
+                  chequeNo: '',
+                  bankName: '',
+                  chequeDueDate: date,
+                },
               ])
             }
             className="btn-secondary h-9 px-3 text-xs"
@@ -303,7 +383,9 @@ export function PurchaseForm({
         </div>
         {expenses.length === 0 ? (
           <p className="text-xs text-[var(--muted-foreground)]">
-            {kind === 'storage' ? 'کرایهٔ حمل به بهای تمام‌شدهٔ بار سردخانه اضافه می‌شود.' : 'کرایه یا مخارجی ثبت نشده است.'}
+            {kind === 'storage'
+              ? 'کرایهٔ حمل به بهای تمام‌شدهٔ بار سردخانه اضافه می‌شود.'
+              : 'کرایه یا مخارجی ثبت نشده است.'}
           </p>
         ) : (
           <div className="space-y-3">
@@ -312,19 +394,40 @@ export function PurchaseForm({
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   <label className="block col-span-2">
                     <span className="field-label">عنوان</span>
-                    <input value={ex.title} onChange={(e) => updateExpense(ex.key, { title: e.target.value })} className="field-input" placeholder="مثلاً: کرایهٔ حمل" />
+                    <input
+                      value={ex.title}
+                      onChange={(e) => updateExpense(ex.key, { title: e.target.value })}
+                      className="field-input"
+                      placeholder="مثلاً: کرایهٔ حمل"
+                    />
                   </label>
                   <label className="block">
                     <span className="field-label">مبلغ (ریال)</span>
-                    <input value={ex.amount} onChange={(e) => updateExpense(ex.key, { amount: e.target.value })} className="field-input text-left" dir="ltr" inputMode="numeric" />
+                    <input
+                      value={ex.amount}
+                      onChange={(e) => updateExpense(ex.key, { amount: e.target.value })}
+                      className="field-input text-left"
+                      dir="ltr"
+                      inputMode="numeric"
+                    />
                   </label>
                   <label className="block">
                     <span className="field-label">تاریخ</span>
-                    <input type="date" value={ex.expenseDate} onChange={(e) => updateExpense(ex.key, { expenseDate: e.target.value })} className="field-input" dir="ltr" />
+                    <input
+                      type="date"
+                      value={ex.expenseDate}
+                      onChange={(e) => updateExpense(ex.key, { expenseDate: e.target.value })}
+                      className="field-input"
+                      dir="ltr"
+                    />
                   </label>
                   <label className="block">
                     <span className="field-label">نحوهٔ پرداخت</span>
-                    <select value={ex.paymentMethod} onChange={(e) => updateExpense(ex.key, { paymentMethod: e.target.value as PaymentMethod })} className="field-input">
+                    <select
+                      value={ex.paymentMethod}
+                      onChange={(e) => updateExpense(ex.key, { paymentMethod: e.target.value as PaymentMethod })}
+                      className="field-input"
+                    >
                       {paymentMethods.map((m) => (
                         <option key={m} value={m}>
                           {paymentMethodLabels[m]}
@@ -335,7 +438,11 @@ export function PurchaseForm({
                   {ex.paymentMethod === 'bank' ? (
                     <label className="block">
                       <span className="field-label">حساب بانکی</span>
-                      <select value={ex.accountId} onChange={(e) => updateExpense(ex.key, { accountId: e.target.value })} className="field-input">
+                      <select
+                        value={ex.accountId}
+                        onChange={(e) => updateExpense(ex.key, { accountId: e.target.value })}
+                        className="field-input"
+                      >
                         {bankAccounts.map((a) => (
                           <option key={a.id} value={a.id}>
                             {a.name}
@@ -347,12 +454,33 @@ export function PurchaseForm({
                 </div>
                 {ex.paymentMethod === 'cheque' ? (
                   <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
-                    <input value={ex.chequeNo} onChange={(e) => updateExpense(ex.key, { chequeNo: e.target.value })} className="field-input" dir="ltr" placeholder="شماره چک" />
-                    <input value={ex.bankName} onChange={(e) => updateExpense(ex.key, { bankName: e.target.value })} className="field-input" placeholder="بانک" />
-                    <input type="date" value={ex.chequeDueDate} onChange={(e) => updateExpense(ex.key, { chequeDueDate: e.target.value })} className="field-input" dir="ltr" />
+                    <input
+                      value={ex.chequeNo}
+                      onChange={(e) => updateExpense(ex.key, { chequeNo: e.target.value })}
+                      className="field-input"
+                      dir="ltr"
+                      placeholder="شماره چک"
+                    />
+                    <input
+                      value={ex.bankName}
+                      onChange={(e) => updateExpense(ex.key, { bankName: e.target.value })}
+                      className="field-input"
+                      placeholder="بانک"
+                    />
+                    <input
+                      type="date"
+                      value={ex.chequeDueDate}
+                      onChange={(e) => updateExpense(ex.key, { chequeDueDate: e.target.value })}
+                      className="field-input"
+                      dir="ltr"
+                    />
                   </div>
                 ) : null}
-                <button type="button" onClick={() => setExpenses((rows) => rows.filter((r) => r.key !== ex.key))} className="mt-2 text-[11px] text-[var(--destructive)]">
+                <button
+                  type="button"
+                  onClick={() => setExpenses((rows) => rows.filter((r) => r.key !== ex.key))}
+                  className="mt-2 text-[11px] text-[var(--destructive)]"
+                >
                   حذف هزینه
                 </button>
               </div>
@@ -381,7 +509,13 @@ export function PurchaseForm({
           <div className="space-y-2">
             {shareRows.map((p) => (
               <div key={p.key} className="flex items-center gap-2">
-                <select value={p.partnerId} onChange={(e) => setShareRows((rows) => rows.map((r) => (r.key === p.key ? { ...r, partnerId: e.target.value } : r)))} className="field-input flex-1">
+                <select
+                  value={p.partnerId}
+                  onChange={(e) =>
+                    setShareRows((rows) => rows.map((r) => (r.key === p.key ? { ...r, partnerId: e.target.value } : r)))
+                  }
+                  className="field-input flex-1"
+                >
                   <option value="">انتخاب شریک…</option>
                   {partners.map((x) => (
                     <option key={x.id} value={x.id}>
@@ -389,8 +523,21 @@ export function PurchaseForm({
                     </option>
                   ))}
                 </select>
-                <input value={p.sharePct} onChange={(e) => setShareRows((rows) => rows.map((r) => (r.key === p.key ? { ...r, sharePct: e.target.value } : r)))} className="field-input w-24 text-left" dir="ltr" inputMode="decimal" placeholder="سهم ٪" />
-                <button type="button" onClick={() => setShareRows((rows) => rows.filter((r) => r.key !== p.key))} className="text-xs text-[var(--destructive)]">
+                <input
+                  value={p.sharePct}
+                  onChange={(e) =>
+                    setShareRows((rows) => rows.map((r) => (r.key === p.key ? { ...r, sharePct: e.target.value } : r)))
+                  }
+                  className="field-input w-24 text-left"
+                  dir="ltr"
+                  inputMode="decimal"
+                  placeholder="سهم ٪"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShareRows((rows) => rows.filter((r) => r.key !== p.key))}
+                  className="text-xs text-[var(--destructive)]"
+                >
                   حذف
                 </button>
               </div>

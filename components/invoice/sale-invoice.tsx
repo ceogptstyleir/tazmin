@@ -30,8 +30,21 @@ import {
 
 export type SaleInvoiceCopy = 'customer' | 'seller'
 
+/** فیلدهای سند که فاکتور نیاز دارد؛ کارمزد/مخارج/یادداشت در نسخهٔ عمومی وجود ندارند */
+export type InvoiceSale = Pick<
+  Sale,
+  'number' | 'date' | 'kind' | 'saleType' | 'mode' | 'subtotal' | 'rounding' | 'netTotal' | 'status'
+> &
+  Partial<Pick<Sale, 'commissionTotal' | 'laborTotal' | 'expenseTotal' | 'notes'>>
+
+export type InvoiceItem = Pick<
+  SaleItem,
+  'id' | 'description' | 'count' | 'grossWeightG' | 'tareWeightG' | 'netWeightG' | 'unitPrice' | 'lineTotal'
+> &
+  Partial<Pick<SaleItem, 'commissionBps' | 'commissionAmount'>>
+
 export type SaleInvoiceData = {
-  sale: Sale
+  sale: InvoiceSale
   customerName: string
   customerPhone?: string | null
   customerAddress?: string | null
@@ -39,14 +52,19 @@ export type SaleInvoiceData = {
   supplierPhone?: string | null
   supplierAddress?: string | null
   lotTitle?: string | null
-  items: SaleItem[]
-  expenses: SaleExpense[]
+  items: InvoiceItem[]
+  expenses?: SaleExpense[]
   orgName: string
   orgPhone?: string | null
   orgAddress?: string | null
   footer?: string | null
   /** نسخهٔ مشتری (مبلغ قابل پرداخت) یا نسخهٔ فروشندهٔ بار (مبلغ خالص قابل دریافت) */
   copy?: SaleInvoiceCopy
+  /**
+   * نسخهٔ عمومی (لینک اشتراک بدون ورود): کارمزد، کرایه و مخارج و یادداشت داخلی نمایش داده نمی‌شود
+   * و همیشه نسخهٔ مشتری است.
+   */
+  publicView?: boolean
 }
 
 const TITLES: Record<SaleKind, { eyebrow: string; title: string }> = {
@@ -57,22 +75,30 @@ const TITLES: Record<SaleKind, { eyebrow: string; title: string }> = {
 
 /** فاکتور/صافی فروش — قابل استفاده در پنل، چاپ و صفحهٔ اشتراک عمومی */
 export function SaleInvoice({ data }: { data: SaleInvoiceData }) {
-  const { sale, items, expenses } = data
+  const { sale, items } = data
   const kind = sale.kind as SaleKind
   const isCommission = kind === 'commission'
-  const copy: SaleInvoiceCopy = isCommission ? (data.copy ?? 'customer') : 'customer'
+  const publicView = data.publicView ?? false
+  const copy: SaleInvoiceCopy = isCommission && !publicView ? (data.copy ?? 'customer') : 'customer'
   const isSellerCopy = copy === 'seller'
 
+  const commissionTotal = sale.commissionTotal ?? 0
+  const laborTotal = sale.laborTotal ?? 0
+  const expenseTotal = sale.expenseTotal ?? 0
+  const notes = publicView ? null : (sale.notes ?? null)
+  const expenses = publicView ? [] : (data.expenses ?? [])
+
   const title = TITLES[kind]
-  const supplierNet = sale.subtotal - sale.commissionTotal - sale.laborTotal - sale.expenseTotal
-  const copyLabel = isSellerCopy ? 'نسخهٔ فروشندهٔ بار' : 'نسخهٔ مشتری'
+  const supplierNet = sale.subtotal - commissionTotal - laborTotal - expenseTotal
+  const copyLabel = publicView ? 'نسخهٔ مشتری' : isSellerCopy ? 'نسخهٔ فروشندهٔ بار' : 'نسخهٔ مشتری'
 
   /* ستون‌های جدول بر اساس داده‌های واقعی سند نمایش داده می‌شوند */
   const showCount = items.some((i) => i.count > 0)
   const showGross = items.some((i) => i.grossWeightG > 0)
   const showTare = items.some((i) => i.tareWeightG > 0)
   const showNet = items.some((i) => i.netWeightG > 0)
-  const showCommission = isCommission && items.some((i) => i.commissionBps > 0 || i.commissionAmount > 0)
+  const showCommission =
+    isCommission && !publicView && items.some((i) => (i.commissionBps ?? 0) > 0 || (i.commissionAmount ?? 0) > 0)
   const pricePerKg = (sale.mode as SaleMode) !== 'count'
 
   const columns: InvoiceColumn[] = [
@@ -94,10 +120,34 @@ export function SaleInvoice({ data }: { data: SaleInvoiceData }) {
       <span key="d" className="font-bold text-[#13201c]">
         {item.description}
       </span>,
-      ...(showCount ? [<span key="c" className="tabular-nums">{item.count > 0 ? toPersianDigits(item.count) : '—'}</span>] : []),
-      ...(showGross ? [<span key="g" className="tabular-nums text-[#42524e]">{item.grossWeightG > 0 ? formatKg(item.grossWeightG) : '—'}</span>] : []),
-      ...(showTare ? [<span key="t" className="tabular-nums text-[#42524e]">{item.tareWeightG > 0 ? formatKg(item.tareWeightG) : '—'}</span>] : []),
-      ...(showNet ? [<span key="n" className="font-semibold tabular-nums">{item.netWeightG > 0 ? formatKg(item.netWeightG) : '—'}</span>] : []),
+      ...(showCount
+        ? [
+            <span key="c" className="tabular-nums">
+              {item.count > 0 ? toPersianDigits(item.count) : '—'}
+            </span>,
+          ]
+        : []),
+      ...(showGross
+        ? [
+            <span key="g" className="tabular-nums text-[#42524e]">
+              {item.grossWeightG > 0 ? formatKg(item.grossWeightG) : '—'}
+            </span>,
+          ]
+        : []),
+      ...(showTare
+        ? [
+            <span key="t" className="tabular-nums text-[#42524e]">
+              {item.tareWeightG > 0 ? formatKg(item.tareWeightG) : '—'}
+            </span>,
+          ]
+        : []),
+      ...(showNet
+        ? [
+            <span key="n" className="font-semibold tabular-nums">
+              {item.netWeightG > 0 ? formatKg(item.netWeightG) : '—'}
+            </span>,
+          ]
+        : []),
       <span key="p" className="tabular-nums text-[#42524e]">
         {formatRial(item.unitPrice, { unit: false })}
       </span>,
@@ -107,11 +157,11 @@ export function SaleInvoice({ data }: { data: SaleInvoiceData }) {
       ...(showCommission
         ? [
             <span key="cm" className="text-[11px] tabular-nums text-[#42524e]">
-              {item.commissionBps > 0 ? (
+              {(item.commissionBps ?? 0) > 0 ? (
                 <>
-                  <span className="font-semibold text-[#13201c]">{formatBps(item.commissionBps)}</span>
+                  <span className="font-semibold text-[#13201c]">{formatBps(item.commissionBps ?? 0)}</span>
                   <span className="mx-1 text-[#9aa9a5]">·</span>
-                  {formatRial(item.commissionAmount, { unit: false })}
+                  {formatRial(item.commissionAmount ?? 0, { unit: false })}
                 </>
               ) : (
                 '—'
@@ -127,30 +177,28 @@ export function SaleInvoice({ data }: { data: SaleInvoiceData }) {
     ? isSellerCopy
       ? [
           { label: 'جمع فروش بار', value: formatRial(sale.subtotal, { unit: false }) },
-          { label: 'کارمزد حق‌العمل', value: `− ${formatRial(sale.commissionTotal, { unit: false })}`, negative: true },
-          { label: 'دستمزد کارگری', value: `− ${formatRial(sale.laborTotal, { unit: false })}`, negative: true },
-          ...(sale.expenseTotal > 0
-            ? [{ label: 'کرایه و مخارج', value: `− ${formatRial(sale.expenseTotal, { unit: false })}`, negative: true }]
+          { label: 'کارمزد حق‌العمل', value: `− ${formatRial(commissionTotal, { unit: false })}`, negative: true },
+          { label: 'دستمزد کارگری', value: `− ${formatRial(laborTotal, { unit: false })}`, negative: true },
+          ...(expenseTotal > 0
+            ? [{ label: 'کرایه و مخارج', value: `− ${formatRial(expenseTotal, { unit: false })}`, negative: true }]
             : []),
-          ...(sale.rounding !== 0
-            ? [{ label: 'اختلاف رُند', value: formatRial(sale.rounding, { unit: false }) }]
-            : []),
+          ...(sale.rounding !== 0 ? [{ label: 'اختلاف رُند', value: formatRial(sale.rounding, { unit: false }) }] : []),
         ]
       : [
           { label: 'جمع فروش بار', value: formatRial(sale.subtotal, { unit: false }) },
-          ...(sale.rounding !== 0
-            ? [{ label: 'اختلاف رُند', value: formatRial(sale.rounding, { unit: false }) }]
-            : []),
+          ...(sale.rounding !== 0 ? [{ label: 'اختلاف رُند', value: formatRial(sale.rounding, { unit: false }) }] : []),
         ]
     : [
         { label: 'جمع فروش بار', value: formatRial(sale.subtotal, { unit: false }) },
-        ...(sale.rounding !== 0
-          ? [{ label: 'اختلاف رُند', value: formatRial(sale.rounding, { unit: false }) }]
-          : []),
+        ...(sale.rounding !== 0 ? [{ label: 'اختلاف رُند', value: formatRial(sale.rounding, { unit: false }) }] : []),
       ]
 
   const highlightAmount = isSellerCopy ? supplierNet : sale.netTotal
-  const highlightLabel = isSellerCopy ? 'مبلغ خالص قابل پرداخت به فروشندهٔ بار' : isCommission ? 'مبلغ قابل دریافت از مشتری' : 'مبلغ کل فروش'
+  const highlightLabel = isSellerCopy
+    ? 'مبلغ خالص قابل پرداخت به فروشندهٔ بار'
+    : isCommission
+      ? 'مبلغ قابل دریافت از مشتری'
+      : 'مبلغ کل فروش'
 
   const signatureLabels = isCommission
     ? isSellerCopy
@@ -181,8 +229,22 @@ export function SaleInvoice({ data }: { data: SaleInvoiceData }) {
       <div className="space-y-5 px-5 pb-6 pt-5 sm:px-9">
         {/* طرفین سند */}
         <div className="grid gap-3 sm:grid-cols-2">
-          <PartyCard label="خریدار / مشتری" name={data.customerName} phone={data.customerPhone} address={data.customerAddress} tone="brand" />
-          {isCommission ? (
+          <PartyCard
+            label="خریدار / مشتری"
+            name={data.customerName}
+            phone={data.customerPhone}
+            address={data.customerAddress}
+            tone="brand"
+          />
+          {/* در نمای عمومی، اطلاعات فروشندهٔ بار و بار سردخانه (داخلی) نمایش داده نمی‌شود */}
+          {publicView ? (
+            <PartyCard
+              label="شرایط فروش"
+              name={saleTypeLabels[sale.saleType as SaleType]}
+              extra={[{ label: 'نوع سند', value: saleKindLabels[kind] }]}
+              icon={<ReceiptText className="size-3.5" strokeWidth={1.9} />}
+            />
+          ) : isCommission ? (
             <PartyCard
               label="فروشندهٔ بار (بارفرست)"
               name={data.supplierName ?? '—'}
@@ -223,7 +285,7 @@ export function SaleInvoice({ data }: { data: SaleInvoiceData }) {
 
         {/* خلاصه و مبلغ به حروف */}
         <div className="grid items-start gap-4 sm:grid-cols-[1fr_1.05fr]">
-          <WordsCard amount={highlightAmount} notes={sale.notes} />
+          <WordsCard amount={highlightAmount} notes={notes} />
           <SummaryPanel
             title={isSellerCopy ? 'تسویه با فروشندهٔ بار' : 'خلاصهٔ محاسبات'}
             rows={summaryRows}

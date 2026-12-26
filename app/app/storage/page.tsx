@@ -15,6 +15,7 @@ export default async function StoragePage({ searchParams }: { searchParams: Sear
   const status = sp.status === 'open' || sp.status === 'closed' ? sp.status : undefined
   const lots = await listLots(ctx.orgId, { status })
 
+  const canManageCosts = hasPermission(ctx, 'costs.manage')
   const openLots = lots.filter((l) => l.status === 'open')
   const remainingWeight = openLots.reduce((s, l) => s + l.remainingWeightG, 0)
   const remainingCost = openLots.reduce((s, l) => s + l.remainingCost, 0)
@@ -36,7 +37,9 @@ export default async function StoragePage({ searchParams }: { searchParams: Sear
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="بارهای باز" value={`${toPersianDigits(openLots.length)} بار`} tone="primary" />
         <StatCard label="وزن باقیمانده" value={formatKg(remainingWeight)} />
-        <StatCard label="بهای موجودی سردخانه" value={formatRial(remainingCost)} tone="success" />
+        {canManageCosts ? (
+          <StatCard label="بهای موجودی سردخانه" value={formatRial(remainingCost)} tone="success" />
+        ) : null}
         <StatCard label="بارهای بسته‌شده" value={`${toPersianDigits(lots.length - openLots.length)} بار`} />
       </div>
 
@@ -50,7 +53,9 @@ export default async function StoragePage({ searchParams }: { searchParams: Sear
             key={t.key}
             href={t.key ? `/app/storage?status=${t.key}` : '/app/storage'}
             className={`rounded-full px-3 py-1.5 text-xs font-medium ${
-              (status ?? '') === t.key ? 'bg-[var(--primary)] text-white' : 'bg-[var(--muted)] text-[var(--muted-foreground)]'
+              (status ?? '') === t.key
+                ? 'bg-[var(--primary)] text-white'
+                : 'bg-[var(--muted)] text-[var(--muted-foreground)]'
             }`}
           >
             {t.label}
@@ -69,18 +74,26 @@ export default async function StoragePage({ searchParams }: { searchParams: Sear
             const soldWeight = lot.inboundWeightG - lot.remainingWeightG
             const progress = lot.inboundWeightG > 0 ? Math.round((soldWeight / lot.inboundWeightG) * 100) : 0
             return (
-              <Link key={lot.id} href={`/app/storage/${lot.id}`} className="card block p-4 transition hover:border-[var(--primary)]/40">
+              <Link
+                key={lot.id}
+                href={`/app/storage/${lot.id}`}
+                className="card block p-4 transition hover:border-[var(--primary)]/40"
+              >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="truncate text-sm font-bold">{lot.title}</span>
-                      <Badge tone={lot.status === 'open' ? 'success' : 'neutral'}>{lot.status === 'open' ? 'باز' : 'بسته'}</Badge>
+                      <Badge tone={lot.status === 'open' ? 'success' : 'neutral'}>
+                        {lot.status === 'open' ? 'باز' : 'بسته'}
+                      </Badge>
                     </div>
                     <div className="mt-1 text-[11px] text-[var(--muted-foreground)]">
                       {lot.lotNo} · {lot.productName} · {lot.supplierName} · {formatJalali(lot.date)}
                     </div>
                   </div>
-                  <span className="shrink-0 text-[11px] font-bold text-[var(--primary)]">{toPersianDigits(progress)}٪ فروش</span>
+                  <span className="shrink-0 text-[11px] font-bold text-[var(--primary)]">
+                    {toPersianDigits(progress)}٪ فروش
+                  </span>
                 </div>
                 <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-[var(--muted)]">
                   <div className="h-full rounded-full bg-[var(--primary)]" style={{ width: `${progress}%` }} />
@@ -90,14 +103,22 @@ export default async function StoragePage({ searchParams }: { searchParams: Sear
                     <div className="text-[var(--muted-foreground)]">مانده وزن</div>
                     <div className="mt-0.5 font-bold">{formatKg(lot.remainingWeightG)}</div>
                   </div>
-                  <div>
-                    <div className="text-[var(--muted-foreground)]">میانگین خرید</div>
-                    <div className="mt-0.5 font-bold tabular-nums">{formatRial(lot.avgCostPerKg, { unit: false })}</div>
-                  </div>
-                  <div>
-                    <div className="text-[var(--muted-foreground)]">بهای باقیمانده</div>
-                    <div className="mt-0.5 font-bold tabular-nums">{formatRial(lot.remainingCost, { unit: false })}</div>
-                  </div>
+                  {canManageCosts ? (
+                    <>
+                      <div>
+                        <div className="text-[var(--muted-foreground)]">میانگین خرید</div>
+                        <div className="mt-0.5 font-bold tabular-nums">
+                          {formatRial(lot.avgCostPerKg, { unit: false })}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[var(--muted-foreground)]">بهای باقیمانده</div>
+                        <div className="mt-0.5 font-bold tabular-nums">
+                          {formatRial(lot.remainingCost, { unit: false })}
+                        </div>
+                      </div>
+                    </>
+                  ) : null}
                 </div>
               </Link>
             )

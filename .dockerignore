@@ -1,0 +1,25 @@
+# ایمیج فقط فایل‌های لازم برای ساخت را می‌بیند؛ اسرار و خروجی‌های محلی هرگز وارد ایمیج نمی‌شوند
+node_modules
+.next
+out
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+.db-backups
+.tmpdb
+*.tsbuildinfo
+next-env.d.ts
+coverage
+tests
+docs
+README.md
+drizzle.config.ts
+vitest.config.ts
+eslint.config.mjs
+.prettierrc.json
+.prettierignore
+Dockerfile
+docker-compose.yml
+.github

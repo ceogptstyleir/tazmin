@@ -97,7 +97,11 @@ export function MoreList({ items }: { items: NavItem[] }) {
       {items.map((item) => {
         const Icon = icons[item.icon]
         return (
-          <Link key={item.href} href={item.href} className="flex items-center gap-3 px-4 py-3.5 text-sm hover:bg-[var(--secondary)]">
+          <Link
+            key={item.href}
+            href={item.href}
+            className="flex items-center gap-3 px-4 py-3.5 text-sm hover:bg-[var(--secondary)]"
+          >
             <span className="flex size-9 items-center justify-center rounded-xl bg-[var(--accent)] text-[var(--accent-foreground)]">
               <Icon className="size-[18px]" strokeWidth={1.8} />
             </span>

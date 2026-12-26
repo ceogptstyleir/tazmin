@@ -1,0 +1,7 @@
+node_modules
+.next
+out
+pnpm-lock.yaml
+drizzle
+next-env.d.ts
+*.woff

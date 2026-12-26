@@ -165,6 +165,8 @@ export const roundingModeLabels: Record<RoundingMode, string> = {
 export type OrgSettings = {
   rounding: RoundingMode
   printFooter: string
+  /** قفل دورهٔ مالی: اسناد با تاریخ ≤ این مقدار (ISO) دیگر ثبت/ابطال نمی‌شوند. undefined = بدون قفل */
+  closedBefore?: string
 }
 
 export const defaultOrgSettings: OrgSettings = {
@@ -172,9 +174,33 @@ export const defaultOrgSettings: OrgSettings = {
   printFooter: '',
 }
 
+/** وضعیت اسناد مالی قابل ابطال (فروش، خرید، دریافت/پرداخت، انتقال، رویداد نقدی) */
+export const docStatuses = ['posted', 'void'] as const
+export type DocStatus = (typeof docStatuses)[number]
+
+export const docStatusLabels: Record<DocStatus, string> = {
+  posted: 'معتبر',
+  void: 'ابطال‌شده',
+}
+
+export const loanStatuses = ['active', 'settled', 'void'] as const
+export type LoanStatus = (typeof loanStatuses)[number]
+
+export const loanStatusLabels: Record<LoanStatus, string> = {
+  active: 'در جریان',
+  settled: 'تسویه‌شده',
+  void: 'ابطال‌شده',
+}
+
+export const installmentStatuses = ['pending', 'paid', 'void'] as const
+export type InstallmentStatus = (typeof installmentStatuses)[number]
+
 /** نقش‌ها و دسترسی‌ها */
 export const roles = ['owner', 'admin', 'accountant', 'cashier', 'seller', 'viewer'] as const
 export type Role = (typeof roles)[number]
+/** نقش‌هایی که با دعوت یا افزودن عضو قابل واگذاری‌اند (مالک فقط از طریق انتقال مالکیت) */
+export const invitableRoles = ['admin', 'accountant', 'cashier', 'seller', 'viewer'] as const
+export type InvitableRole = (typeof invitableRoles)[number]
 
 export const roleLabels: Record<Role, string> = {
   owner: 'مالک',
@@ -188,8 +214,9 @@ export const roleLabels: Record<Role, string> = {
 export const permissions = [
   'sales.view',
   'sales.create',
-  'sales.edit',
   'sales.void',
+  'sales.share',
+  'costs.manage',
   'purchases.view',
   'purchases.create',
   'purchases.void',
@@ -197,6 +224,7 @@ export const permissions = [
   'storage.create',
   'finance.view',
   'finance.create',
+  'finance.void',
   'cheques.manage',
   'parties.view',
   'parties.manage',
@@ -212,8 +240,9 @@ export type Permission = (typeof permissions)[number]
 export const permissionLabels: Record<Permission, string> = {
   'sales.view': 'مشاهدهٔ فروش‌ها',
   'sales.create': 'ثبت فروش',
-  'sales.edit': 'اصلاح سند فروش',
   'sales.void': 'ابطال سند فروش',
+  'sales.share': 'ساخت و لغو لینک اشتراک صافی',
+  'costs.manage': 'ثبت و مشاهدهٔ بهای تمام‌شده',
   'purchases.view': 'مشاهدهٔ خریدها',
   'purchases.create': 'ثبت خرید',
   'purchases.void': 'ابطال سند خرید',
@@ -221,6 +250,7 @@ export const permissionLabels: Record<Permission, string> = {
   'storage.create': 'ثبت بار سردخانه',
   'finance.view': 'مشاهدهٔ دریافت و پرداخت',
   'finance.create': 'ثبت دریافت و پرداخت',
+  'finance.void': 'ابطال اسناد مالی',
   'cheques.manage': 'مدیریت چک‌ها',
   'parties.view': 'مشاهدهٔ طرف‌حساب‌ها',
   'parties.manage': 'مدیریت طرف‌حساب‌ها',
@@ -243,6 +273,7 @@ export const rolePermissions: Record<Role, readonly Permission[]> = {
   cashier: [
     'sales.view',
     'sales.create',
+    'sales.share',
     'finance.view',
     'finance.create',
     'cheques.manage',
@@ -251,7 +282,7 @@ export const rolePermissions: Record<Role, readonly Permission[]> = {
     'products.view',
     'reports.view',
   ],
-  seller: ['sales.view', 'sales.create', 'parties.view', 'products.view', 'reports.view'],
+  seller: ['sales.view', 'sales.create', 'parties.view', 'products.view'],
   viewer: [
     'sales.view',
     'purchases.view',
@@ -269,4 +300,25 @@ export function permissionsForRole(role: Role): readonly Permission[] {
 
 export function roleHasPermission(role: Role, permission: Permission): boolean {
   return permissionsForRole(role).includes(permission)
+}
+
+/**
+ * قاعدهٔ واحدِ نمایش دادهٔ مالی در صفحه‌ها (کنار ماتریس نقش‌ها تا یکجا دیده شود).
+ * این داده‌ها از مسیر «صفحهٔ عمومی» هم به نقشِ بدون مجوز نمی‌رسند:
+ * - مانده و صورتحسابِ طرف‌حساب و سندِ دفتر کلِ هر سند، دادهٔ ماژول دریافت‌وپرداخت است → «finance.view»
+ * - سند دفتر کلِ فروش خرید‌وفروش/سردخانه ردیف «بهای تمام‌شده» دارد → به‌علاوه «costs.manage»
+ * - مبلغ سهم هر شریک از سود محاسبه می‌شود و سود را لو می‌دهد؛ فقط در فروش حق‌العمل‌کار
+ *   (که درآمدش همان کارمزد و دستمزدِ درج‌شده روی خود سند است) یا با «costs.manage» دیده می‌شود.
+ *   فرم فروش (components/sale-form.tsx) همین قاعده را با پرچم canManageCosts اعمال می‌کند.
+ */
+export function canSeePartyLedger(permissions: readonly Permission[]): boolean {
+  return permissions.includes('finance.view')
+}
+
+export function canSeeSaleJournal(permissions: readonly Permission[], kind: SaleKind): boolean {
+  return permissions.includes('finance.view') && (kind === 'commission' || permissions.includes('costs.manage'))
+}
+
+export function canSeePartnerAmounts(permissions: readonly Permission[], kind: SaleKind): boolean {
+  return kind === 'commission' || permissions.includes('costs.manage')
 }

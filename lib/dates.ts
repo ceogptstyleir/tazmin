@@ -80,12 +80,79 @@ export function currentMonthRange(now: Date = new Date()): { from: string; to: s
   return { from, to: today }
 }
 
-/** سال مالی برای شماره‌گذاری اسناد (سال شمسی) */
-export function fiscalYear(now: Date = new Date()): number {
-  const parts = new Intl.DateTimeFormat('en-US-u-ca-persian', {
-    timeZone: TEHRAN_TZ,
-    year: 'numeric',
-  }).formatToParts(now)
-  const year = Number(parts.find((p) => p.type === 'year')?.value)
-  return Number.isFinite(year) ? year : now.getFullYear()
+const jalaliPartsFormatter = new Intl.DateTimeFormat('en-US-u-ca-persian', {
+  timeZone: 'UTC',
+  year: 'numeric',
+  month: 'numeric',
+  day: 'numeric',
+})
+
+const jalaliMonthFormatter = new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
+  timeZone: 'UTC',
+  month: 'long',
+})
+
+/** سال/ماه/روز شمسی یک تاریخ ISO (خودِ تاریخ، بدون زمان) */
+export function jalaliParts(iso: string): { jy: number; jm: number; jd: number } {
+  const [y, m, d] = iso.split('-').map(Number) as [number, number, number]
+  const parts = jalaliPartsFormatter.formatToParts(new Date(Date.UTC(y, m - 1, d)))
+  const read = (type: string) => Number(parts.find((p) => p.type === type)?.value)
+  return { jy: read('year'), jm: read('month'), jd: read('day') }
+}
+
+/** نام ماه شمسی: «مهر» */
+export function jalaliMonthName(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number) as [number, number, number]
+  return jalaliMonthFormatter.format(new Date(Date.UTC(y, m - 1, d))).replace(/\u200f/g, '')
+}
+
+/** برچسب ماه شمسی: «مهر ۱۴۰۵» */
+export function jalaliMonthLabel(iso: string): string {
+  const { jy } = jalaliParts(iso)
+  return `${jalaliMonthName(iso)} ${toPersianDigits(jy)}`
+}
+
+/** اولین روز ماه شمسیِ حاوی تاریخ داده‌شده (ISO) */
+export function startOfJalaliMonth(iso: string): string {
+  const { jy, jm } = jalaliParts(iso)
+  let cursor = iso
+  for (let i = 0; i < 32; i++) {
+    const previous = addDaysISO(cursor, -1)
+    const parts = jalaliParts(previous)
+    if (parts.jy !== jy || parts.jm !== jm) return cursor
+    cursor = previous
+  }
+  return cursor
+}
+
+/** اولین روز سال شمسیِ حاوی تاریخ داده‌شده (ISO) */
+export function startOfJalaliYear(iso: string): string {
+  const { jy } = jalaliParts(iso)
+  let cursor = startOfJalaliMonth(iso)
+  for (let i = 0; i < 13; i++) {
+    const previous = startOfJalaliMonth(addDaysISO(cursor, -1))
+    if (jalaliParts(previous).jy !== jy) return cursor
+    cursor = previous
+  }
+  return cursor
+}
+
+/** ماه شمسی جاری به وقت تهران: از اول ماه تا امروز */
+export function currentJalaliMonthRange(now: Date = new Date()): { from: string; to: string } {
+  const today = todayISO(now)
+  return { from: startOfJalaliMonth(today), to: today }
+}
+
+/** سال شمسی جاری به وقت تهران: از اول فروردین تا امروز */
+export function currentJalaliYearRange(now: Date = new Date()): { from: string; to: string } {
+  const today = todayISO(now)
+  return { from: startOfJalaliYear(today), to: today }
+}
+
+/** ابتدای n ماه شمسی اخیر (شامل ماه جاری) تا امروز — برای نمودار ماهانه */
+export function lastJalaliMonthsRange(count: number, now: Date = new Date()): { from: string; to: string } {
+  const today = todayISO(now)
+  let from = startOfJalaliMonth(today)
+  for (let i = 1; i < count; i++) from = startOfJalaliMonth(addDaysISO(from, -1))
+  return { from, to: today }
 }

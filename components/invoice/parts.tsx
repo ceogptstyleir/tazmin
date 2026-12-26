@@ -78,7 +78,9 @@ export function InvoiceHeader({
         <div className="flex flex-col items-start gap-2 sm:items-end sm:text-left">
           <div className="flex flex-wrap items-center gap-1.5">
             {eyebrow ? (
-              <span className="rounded-full bg-[#e9f5f2] px-2.5 py-1 text-[10px] font-bold text-[#0b5a54]">{eyebrow}</span>
+              <span className="rounded-full bg-[#e9f5f2] px-2.5 py-1 text-[10px] font-bold text-[#0b5a54]">
+                {eyebrow}
+              </span>
             ) : null}
             <span className="rounded-full border border-[#d8e3df] px-2.5 py-1 text-[10px] font-bold text-[#4c5f5a]">
               {copyLabel}
@@ -293,7 +295,9 @@ export function SummaryPanel({
             }`}
           >
             <span className={r.strong ? 'text-[#13201c]' : 'text-[#5f6f6a]'}>{r.label}</span>
-            <span className={`tabular-nums ${r.negative ? 'text-[#b3261e]' : ''} ${r.strong ? 'font-extrabold' : 'font-semibold'}`}>
+            <span
+              className={`tabular-nums ${r.negative ? 'text-[#b3261e]' : ''} ${r.strong ? 'font-extrabold' : 'font-semibold'}`}
+            >
               {r.value}
             </span>
           </div>
@@ -377,7 +381,9 @@ export function SignatureStrip({
       {labels.map((label) => (
         <div key={label} className="text-center">
           <div className="h-12" />
-          <div className="border-t border-dashed border-[#c5d2ce] pt-2 text-[10px] font-medium text-[#6b7b76]">{label}</div>
+          <div className="border-t border-dashed border-[#c5d2ce] pt-2 text-[10px] font-medium text-[#6b7b76]">
+            {label}
+          </div>
         </div>
       ))}
     </div>

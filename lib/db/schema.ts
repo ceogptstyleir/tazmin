@@ -30,7 +30,11 @@ import {
   cashEntryKinds,
   chequeDirections,
   chequeStatuses,
+  docStatuses,
+  installmentStatuses,
+  invitableRoles,
   journalTypes,
+  loanStatuses,
   partyKinds,
   paymentMethods,
   productUnits,
@@ -40,8 +44,11 @@ import {
   saleModes,
   saleTypes,
   settlementKinds,
+  type DocStatus,
+  type InstallmentStatus,
+  type InvitableRole,
+  type LoanStatus,
   type OrgSettings,
-  type Permission,
   type Role,
 } from '@/lib/domain'
 
@@ -135,15 +142,32 @@ export const memberships = mysqlTable(
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
     role: mysqlEnum('role', roles).$type<Role>().notNull().default('seller'),
-    /** دسترسی‌های اضافی خارج از نقش (اعطای موردی توسط مالک) */
-    extraPermissions: json('extraPermissions').$type<Permission[]>(),
     isActive: boolean('isActive').notNull().default(true),
     createdAt: timestamp('createdAt').notNull().defaultNow(),
   },
-  (t) => [
-    uniqueIndex('memberships_org_user_unique').on(t.orgId, t.userId),
-    index('memberships_user_idx').on(t.userId),
-  ],
+  (t) => [uniqueIndex('memberships_org_user_unique').on(t.orgId, t.userId), index('memberships_user_idx').on(t.userId)],
+)
+
+/**
+ * دعوت کاربر به مجموعه. فقط هش SHA-256 توکن ذخیره می‌شود؛ کاربر با لینک
+ * `/register?invite=<token>` ثبت‌نام (یا پذیرش دعوت) می‌کند.
+ */
+export const invitations = mysqlTable(
+  'invitations',
+  {
+    id: id('id').primaryKey(),
+    orgId: id('orgId')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    email: varchar('email', { length: 255 }).notNull(),
+    role: mysqlEnum('role', invitableRoles).$type<InvitableRole>().notNull(),
+    tokenHash: varchar('tokenHash', { length: 64 }).notNull().unique(),
+    invitedBy: id('invitedBy'),
+    expiresAt: timestamp('expiresAt').notNull(),
+    acceptedAt: timestamp('acceptedAt'),
+    createdAt: timestamp('createdAt').notNull().defaultNow(),
+  },
+  (t) => [index('invitations_org_email_idx').on(t.orgId, t.email)],
 )
 
 export const auditLogs = mysqlTable(
@@ -320,8 +344,7 @@ export const purchases = mysqlTable(
     expenseTotal: money('expenseTotal').notNull().default(0),
     total: money('total').notNull().default(0),
     notes: text('notes'),
-    locked: boolean('locked').notNull().default(false),
-    status: mysqlEnum('status', ['posted', 'void']).notNull().default('posted'),
+    status: mysqlEnum('status', docStatuses).$type<DocStatus>().notNull().default('posted'),
     journalEntryId: id('journalEntryId').references(() => journalEntries.id, {
       onDelete: 'restrict',
     }),
@@ -451,8 +474,6 @@ export const sales = mysqlTable(
     date: date('date', { mode: 'string' }).notNull(),
     saleType: mysqlEnum('saleType', saleTypes).notNull().default('credit'),
     mode: mysqlEnum('mode', saleModes).notNull().default('net_weight'),
-    /** «بار روی زمین»: بار به مشتری سپرده شده و هنوز فروخته نشده */
-    isGroundGoods: boolean('isGroundGoods').notNull().default(false),
     subtotal: money('subtotal').notNull().default(0),
     commissionTotal: money('commissionTotal').notNull().default(0),
     laborTotal: money('laborTotal').notNull().default(0),
@@ -463,8 +484,7 @@ export const sales = mysqlTable(
     /** بهای تمام‌شدهٔ بار فروش‌رفته (فروش عادی / سردخانه) — مبنای سود و ابطال */
     costTotal: money('costTotal').notNull().default(0),
     notes: text('notes'),
-    locked: boolean('locked').notNull().default(false),
-    status: mysqlEnum('status', ['posted', 'void']).notNull().default('posted'),
+    status: mysqlEnum('status', docStatuses).$type<DocStatus>().notNull().default('posted'),
     shareToken: varchar('shareToken', { length: 64 }),
     journalEntryId: id('journalEntryId').references(() => journalEntries.id, {
       onDelete: 'restrict',
@@ -566,9 +586,11 @@ export const settlements = mysqlTable(
     transferAmount: money('transferAmount').notNull().default(0),
     accountId: id('accountId').references(() => accounts.id, { onDelete: 'restrict' }),
     description: varchar('description', { length: 500 }),
+    status: mysqlEnum('status', docStatuses).$type<DocStatus>().notNull().default('posted'),
     journalEntryId: id('journalEntryId').references(() => journalEntries.id, {
       onDelete: 'restrict',
     }),
+    voidEntryId: id('voidEntryId'),
     createdBy: id('createdBy'),
     createdAt: timestamp('createdAt').notNull().defaultNow(),
   },
@@ -649,9 +671,11 @@ export const transfers = mysqlTable(
       .references(() => accounts.id, { onDelete: 'restrict' }),
     amount: money('amount').notNull(),
     description: varchar('description', { length: 500 }),
+    status: mysqlEnum('status', docStatuses).$type<DocStatus>().notNull().default('posted'),
     journalEntryId: id('journalEntryId').references(() => journalEntries.id, {
       onDelete: 'restrict',
     }),
+    voidEntryId: id('voidEntryId'),
     createdBy: id('createdBy'),
     createdAt: timestamp('createdAt').notNull().defaultNow(),
   },
@@ -677,11 +701,12 @@ export const loans = mysqlTable(
       .notNull()
       .references(() => accounts.id, { onDelete: 'restrict' }),
     date: date('date', { mode: 'string' }).notNull(),
-    status: mysqlEnum('status', ['active', 'settled']).notNull().default('active'),
+    status: mysqlEnum('status', loanStatuses).$type<LoanStatus>().notNull().default('active'),
     description: varchar('description', { length: 500 }),
     journalEntryId: id('journalEntryId').references(() => journalEntries.id, {
       onDelete: 'restrict',
     }),
+    voidEntryId: id('voidEntryId'),
     createdBy: id('createdBy'),
     createdAt: timestamp('createdAt').notNull().defaultNow(),
   },
@@ -700,7 +725,7 @@ export const loanInstallments = mysqlTable(
     dueDate: date('dueDate', { mode: 'string' }).notNull(),
     principalAmount: money('principalAmount').notNull(),
     interestAmount: money('interestAmount').notNull().default(0),
-    status: mysqlEnum('status', ['pending', 'paid']).notNull().default('pending'),
+    status: mysqlEnum('status', installmentStatuses).$type<InstallmentStatus>().notNull().default('pending'),
     paidDate: date('paidDate', { mode: 'string' }),
     accountId: id('accountId').references(() => accounts.id, { onDelete: 'restrict' }),
     journalEntryId: id('journalEntryId').references(() => journalEntries.id, {
@@ -731,9 +756,11 @@ export const cashEntries = mysqlTable(
       .references(() => accounts.id, { onDelete: 'restrict' }),
     partyId: id('partyId').references(() => parties.id, { onDelete: 'restrict' }),
     description: varchar('description', { length: 500 }),
+    status: mysqlEnum('status', docStatuses).$type<DocStatus>().notNull().default('posted'),
     journalEntryId: id('journalEntryId').references(() => journalEntries.id, {
       onDelete: 'restrict',
     }),
+    voidEntryId: id('voidEntryId'),
     createdBy: id('createdBy'),
     createdAt: timestamp('createdAt').notNull().defaultNow(),
   },
@@ -747,6 +774,7 @@ export const cashEntries = mysqlTable(
 
 export type Organization = typeof organizations.$inferSelect
 export type Membership = typeof memberships.$inferSelect
+export type Invitation = typeof invitations.$inferSelect
 export type Party = typeof parties.$inferSelect
 export type Product = typeof products.$inferSelect
 export type Account = typeof accounts.$inferSelect

@@ -2,13 +2,15 @@ import Link from 'next/link'
 import { requirePagePermission, hasPermission } from '@/lib/auth-guards'
 import { listPurchases } from '@/lib/services/purchases'
 import { Badge, EmptyState, Money, PageHeader } from '@/components/ui'
+import { Pagination } from '@/components/pagination'
 import { formatJalali } from '@/lib/dates'
-import { toPersianDigits } from '@/lib/money'
+import { formatRial, toPersianDigits } from '@/lib/money'
 import { purchaseKindLabels, purchaseKinds, type PurchaseKind } from '@/lib/domain'
+import { pageParamSchema } from '@/lib/validation/schemas'
 
 export const metadata = { title: 'خریدها' }
 
-type SearchParams = Promise<{ kind?: string; from?: string; to?: string }>
+type SearchParams = Promise<{ kind?: string; from?: string; to?: string; page?: string }>
 
 export default async function PurchasesPage({ searchParams }: { searchParams: SearchParams }) {
   const ctx = await requirePagePermission('purchases.view')
@@ -16,15 +18,16 @@ export default async function PurchasesPage({ searchParams }: { searchParams: Se
   const kind = purchaseKinds.includes(sp.kind as PurchaseKind) ? (sp.kind as PurchaseKind) : undefined
   const from = /^\d{4}-\d{2}-\d{2}$/.test(sp.from ?? '') ? sp.from : undefined
   const to = /^\d{4}-\d{2}-\d{2}$/.test(sp.to ?? '') ? sp.to : undefined
+  const page = pageParamSchema.parse(sp.page)
 
-  const rows = await listPurchases(ctx.orgId, { kind, from, to, limit: 150 })
-  const total = rows.filter((r) => r.status === 'posted').reduce((s, r) => s + r.total, 0)
+  const result = await listPurchases(ctx.orgId, { kind, from, to, page })
+  const { rows } = result
 
   return (
     <div className="space-y-4">
       <PageHeader
         title="خریدها"
-        subtitle={`${toPersianDigits(rows.length)} سند · جمع ${toPersianDigits(total.toLocaleString('en-US'))} ریال`}
+        subtitle={`${toPersianDigits(result.total)} سند · جمع اسناد معتبر ${formatRial(result.postedTotal, { unit: false })} ریال`}
         action={
           hasPermission(ctx, 'purchases.create') ? (
             <Link href="/app/purchases/new" className="btn-primary h-10 px-4 text-xs">
@@ -76,7 +79,11 @@ export default async function PurchasesPage({ searchParams }: { searchParams: Se
       ) : (
         <div className="card divide-y divide-[var(--border)]">
           {rows.map((p) => (
-            <Link key={p.id} href={`/app/purchases/${p.id}`} className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--secondary)]">
+            <Link
+              key={p.id}
+              href={`/app/purchases/${p.id}`}
+              className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--secondary)]"
+            >
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-sm font-bold">{p.supplierName}</span>
@@ -87,11 +94,18 @@ export default async function PurchasesPage({ searchParams }: { searchParams: Se
                   شماره {toPersianDigits(p.number)} · {formatJalali(p.date)}
                 </div>
               </div>
-              <Money value={p.total} className={`shrink-0 text-sm font-bold ${p.status === 'void' ? 'line-through opacity-60' : ''}`} />
+              <Money
+                value={p.total}
+                className={`shrink-0 text-sm font-bold ${p.status === 'void' ? 'line-through opacity-60' : ''}`}
+              />
             </Link>
           ))}
         </div>
       )}
+
+      {result.totalPages > 1 ? (
+        <Pagination result={result} basePath="/app/purchases" params={{ kind, from, to }} />
+      ) : null}
     </div>
   )
 }

@@ -1,0 +1,43 @@
+# اجرای محلی/سروری با دیتابیس MySQL داخلی.
+#   1) رمزها را در یک فایل .env کنار همین فایل بگذارید:
+#        DB_PASSWORD=…  DB_ROOT_PASSWORD=…  BETTER_AUTH_SECRET=…  BETTER_AUTH_URL=https://your-domain
+#   2) docker compose up -d --build
+# دادهٔ دیتابیس در volume «db-data» می‌ماند.
+
+services:
+  db:
+    image: mysql:8.4
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_DATABASE: tazmin
+      MYSQL_USER: tazmin
+      MYSQL_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?set DB_ROOT_PASSWORD in .env}
+    volumes:
+      - db-data:/var/lib/mysql
+    healthcheck:
+      test: ['CMD', 'mysqladmin', 'ping', '-h', '127.0.0.1']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  app:
+    build: .
+    environment:
+      DATABASE_URL: mysql://tazmin:${DB_PASSWORD}@db:3306/tazmin
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in .env}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
+      REGISTRATION_MODE: ${REGISTRATION_MODE:-open}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+    ports:
+      - '3000:3000'
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  db-data:

@@ -13,7 +13,7 @@ CREATE TABLE `account` (
 	`createdAt` timestamp NOT NULL DEFAULT (now()),
 	`updatedAt` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `account_id` PRIMARY KEY(`id`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `accounts` (
 	`id` varchar(36) NOT NULL,
@@ -28,7 +28,7 @@ CREATE TABLE `accounts` (
 	`createdAt` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `accounts_id` PRIMARY KEY(`id`),
 	CONSTRAINT `accounts_org_code_unique` UNIQUE(`orgId`,`code`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `audit_logs` (
 	`id` varchar(36) NOT NULL,
@@ -41,7 +41,7 @@ CREATE TABLE `audit_logs` (
 	`meta` json,
 	`createdAt` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `audit_logs_id` PRIMARY KEY(`id`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `cash_entries` (
 	`id` varchar(36) NOT NULL,
@@ -59,7 +59,7 @@ CREATE TABLE `cash_entries` (
 	`createdAt` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `cash_entries_id` PRIMARY KEY(`id`),
 	CONSTRAINT `cash_entries_org_number_unique` UNIQUE(`orgId`,`number`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `cheque_events` (
 	`id` int unsigned AUTO_INCREMENT NOT NULL,
@@ -73,7 +73,7 @@ CREATE TABLE `cheque_events` (
 	`createdBy` varchar(36),
 	`createdAt` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `cheque_events_id` PRIMARY KEY(`id`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `cheques` (
 	`id` varchar(36) NOT NULL,
@@ -94,7 +94,7 @@ CREATE TABLE `cheques` (
 	`updatedAt` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `cheques_id` PRIMARY KEY(`id`),
 	CONSTRAINT `cheques_amount_positive` CHECK(`cheques`.`amount` > 0)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `doc_counters` (
 	`orgId` varchar(36) NOT NULL,
@@ -102,7 +102,7 @@ CREATE TABLE `doc_counters` (
 	`year` int NOT NULL,
 	`nextNumber` int NOT NULL DEFAULT 1,
 	CONSTRAINT `doc_counters_orgId_kind_year_pk` PRIMARY KEY(`orgId`,`kind`,`year`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `journal_entries` (
 	`id` varchar(36) NOT NULL,
@@ -118,7 +118,7 @@ CREATE TABLE `journal_entries` (
 	`createdAt` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `journal_entries_id` PRIMARY KEY(`id`),
 	CONSTRAINT `journal_entries_org_number_unique` UNIQUE(`orgId`,`number`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `journal_lines` (
 	`id` int unsigned AUTO_INCREMENT NOT NULL,
@@ -134,7 +134,7 @@ CREATE TABLE `journal_lines` (
 	CONSTRAINT `journal_lines_credit_nonneg` CHECK(`journal_lines`.`credit` >= 0),
 	CONSTRAINT `journal_lines_one_side` CHECK(`journal_lines`.`debit` = 0 OR `journal_lines`.`credit` = 0),
 	CONSTRAINT `journal_lines_positive` CHECK(`journal_lines`.`debit` + `journal_lines`.`credit` > 0)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `loan_installments` (
 	`id` varchar(36) NOT NULL,
@@ -150,7 +150,7 @@ CREATE TABLE `loan_installments` (
 	`journalEntryId` varchar(36),
 	CONSTRAINT `loan_installments_id` PRIMARY KEY(`id`),
 	CONSTRAINT `loan_installments_loan_seq_unique` UNIQUE(`loanId`,`seq`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `loans` (
 	`id` varchar(36) NOT NULL,
@@ -167,7 +167,7 @@ CREATE TABLE `loans` (
 	`createdBy` varchar(36),
 	`createdAt` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `loans_id` PRIMARY KEY(`id`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `memberships` (
 	`id` varchar(36) NOT NULL,
@@ -179,7 +179,7 @@ CREATE TABLE `memberships` (
 	`createdAt` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `memberships_id` PRIMARY KEY(`id`),
 	CONSTRAINT `memberships_org_user_unique` UNIQUE(`orgId`,`userId`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `organizations` (
 	`id` varchar(36) NOT NULL,
@@ -190,7 +190,7 @@ CREATE TABLE `organizations` (
 	`createdAt` timestamp NOT NULL DEFAULT (now()),
 	`updatedAt` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `organizations_id` PRIMARY KEY(`id`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `parties` (
 	`id` varchar(36) NOT NULL,
@@ -206,7 +206,7 @@ CREATE TABLE `parties` (
 	`createdAt` timestamp NOT NULL DEFAULT (now()),
 	`updatedAt` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `parties_id` PRIMARY KEY(`id`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `products` (
 	`id` varchar(36) NOT NULL,
@@ -220,7 +220,7 @@ CREATE TABLE `products` (
 	`updatedAt` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `products_id` PRIMARY KEY(`id`),
 	CONSTRAINT `products_org_name_unique` UNIQUE(`orgId`,`name`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `purchase_expenses` (
 	`id` int unsigned AUTO_INCREMENT NOT NULL,
@@ -234,7 +234,7 @@ CREATE TABLE `purchase_expenses` (
 	`chequeId` varchar(36),
 	`createdAt` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `purchase_expenses_id` PRIMARY KEY(`id`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `purchase_items` (
 	`id` int unsigned AUTO_INCREMENT NOT NULL,
@@ -250,7 +250,7 @@ CREATE TABLE `purchase_items` (
 	`lineTotal` bigint NOT NULL DEFAULT 0,
 	`sortOrder` int NOT NULL DEFAULT 0,
 	CONSTRAINT `purchase_items_id` PRIMARY KEY(`id`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `purchase_partners` (
 	`id` int unsigned AUTO_INCREMENT NOT NULL,
@@ -261,7 +261,7 @@ CREATE TABLE `purchase_partners` (
 	`shareAmount` bigint NOT NULL,
 	CONSTRAINT `purchase_partners_id` PRIMARY KEY(`id`),
 	CONSTRAINT `purchase_partners_unique` UNIQUE(`purchaseId`,`partnerId`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `purchases` (
 	`id` varchar(36) NOT NULL,
@@ -283,7 +283,7 @@ CREATE TABLE `purchases` (
 	`updatedAt` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `purchases_id` PRIMARY KEY(`id`),
 	CONSTRAINT `purchases_org_number_unique` UNIQUE(`orgId`,`number`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `sale_expenses` (
 	`id` int unsigned AUTO_INCREMENT NOT NULL,
@@ -297,7 +297,7 @@ CREATE TABLE `sale_expenses` (
 	`chequeId` varchar(36),
 	`createdAt` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `sale_expenses_id` PRIMARY KEY(`id`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `sale_items` (
 	`id` int unsigned AUTO_INCREMENT NOT NULL,
@@ -316,7 +316,7 @@ CREATE TABLE `sale_items` (
 	`laborAmount` bigint NOT NULL DEFAULT 0,
 	`sortOrder` int NOT NULL DEFAULT 0,
 	CONSTRAINT `sale_items_id` PRIMARY KEY(`id`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `sale_partners` (
 	`id` int unsigned AUTO_INCREMENT NOT NULL,
@@ -327,7 +327,7 @@ CREATE TABLE `sale_partners` (
 	`shareAmount` bigint NOT NULL,
 	CONSTRAINT `sale_partners_id` PRIMARY KEY(`id`),
 	CONSTRAINT `sale_partners_unique` UNIQUE(`saleId`,`partnerId`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `sales` (
 	`id` varchar(36) NOT NULL,
@@ -360,7 +360,7 @@ CREATE TABLE `sales` (
 	CONSTRAINT `sales_id` PRIMARY KEY(`id`),
 	CONSTRAINT `sales_org_number_unique` UNIQUE(`orgId`,`number`),
 	CONSTRAINT `sales_share_token_unique` UNIQUE(`shareToken`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `session` (
 	`id` varchar(36) NOT NULL,
@@ -373,7 +373,7 @@ CREATE TABLE `session` (
 	`userId` varchar(36) NOT NULL,
 	CONSTRAINT `session_id` PRIMARY KEY(`id`),
 	CONSTRAINT `session_token_unique` UNIQUE(`token`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `settlements` (
 	`id` varchar(36) NOT NULL,
@@ -392,7 +392,7 @@ CREATE TABLE `settlements` (
 	`createdAt` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `settlements_id` PRIMARY KEY(`id`),
 	CONSTRAINT `settlements_org_number_unique` UNIQUE(`orgId`,`number`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `storage_lots` (
 	`id` varchar(36) NOT NULL,
@@ -415,7 +415,7 @@ CREATE TABLE `storage_lots` (
 	`updatedAt` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `storage_lots_id` PRIMARY KEY(`id`),
 	CONSTRAINT `storage_lots_org_no_unique` UNIQUE(`orgId`,`lotNo`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `transfers` (
 	`id` varchar(36) NOT NULL,
@@ -432,7 +432,7 @@ CREATE TABLE `transfers` (
 	CONSTRAINT `transfers_id` PRIMARY KEY(`id`),
 	CONSTRAINT `transfers_org_number_unique` UNIQUE(`orgId`,`number`),
 	CONSTRAINT `transfers_amount_positive` CHECK(`transfers`.`amount` > 0)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `user` (
 	`id` varchar(36) NOT NULL,
@@ -445,7 +445,7 @@ CREATE TABLE `user` (
 	`updatedAt` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `user_id` PRIMARY KEY(`id`),
 	CONSTRAINT `user_email_unique` UNIQUE(`email`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 CREATE TABLE `verification` (
 	`id` varchar(36) NOT NULL,
@@ -455,7 +455,7 @@ CREATE TABLE `verification` (
 	`createdAt` timestamp NOT NULL DEFAULT (now()),
 	`updatedAt` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `verification_id` PRIMARY KEY(`id`)
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 --> statement-breakpoint
 ALTER TABLE `account` ADD CONSTRAINT `account_userId_user_id_fk` FOREIGN KEY (`userId`) REFERENCES `user`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `accounts` ADD CONSTRAINT `accounts_orgId_organizations_id_fk` FOREIGN KEY (`orgId`) REFERENCES `organizations`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

@@ -1,15 +1,12 @@
 import 'server-only'
 import { and, eq, sql } from 'drizzle-orm'
 import { db, type DbOrTx, type DbTx } from '@/lib/db'
-import { accounts, docCounters, journalEntries, journalLines } from '@/lib/db/schema'
-import type { AccountType, JournalType } from '@/lib/domain'
+import { accounts, docCounters, journalEntries, journalLines, organizations } from '@/lib/db/schema'
+import type { AccountType, JournalType, OrgSettings } from '@/lib/domain'
 import { SYSTEM_ACCOUNTS, type SystemAccountKey } from '@/lib/accounting/chart'
-import {
-  assertBalanced,
-  reverseLines,
-  type PostingLine,
-  type ResolvedLine,
-} from '@/lib/accounting/postings'
+import { assertBalanced, reverseLines, type PostingLine, type ResolvedLine } from '@/lib/accounting/postings'
+import { todayISO } from '@/lib/dates'
+import { PeriodLockedError } from '@/lib/errors'
 
 /* ────────────────────────── شماره‌گذاری اتمیک ────────────────────────── */
 
@@ -20,11 +17,7 @@ import {
  * شماره‌گذاری برای هر مجموعه و هر نوع سند یک دنبالهٔ پیوسته و بدون ریست سالانه است
  * (سال ثابت ۰) تا قید یکتایی (orgId, number) در همهٔ سال‌ها برقرار بماند.
  */
-export async function nextDocumentNumber(
-  tx: DbTx,
-  orgId: string,
-  kind: string,
-): Promise<number> {
+export async function nextDocumentNumber(tx: DbTx, orgId: string, kind: string): Promise<number> {
   const year = 0
   await tx
     .insert(docCounters)
@@ -87,9 +80,10 @@ export async function loadChart(conn: DbOrTx, orgId: string): Promise<OrgChart> 
   return { byKey, money, allIds }
 }
 
-const SYSTEM_BY_KEY: Record<string, true> = Object.fromEntries(
-  SYSTEM_ACCOUNTS.map((a) => [a.key, true]),
-) as Record<string, true>
+const SYSTEM_BY_KEY: Record<string, true> = Object.fromEntries(SYSTEM_ACCOUNTS.map((a) => [a.key, true])) as Record<
+  string,
+  true
+>
 
 /** ساخت دفتر حساب‌های پیش‌فرض برای یک مجموعهٔ جدید */
 export async function seedChartOfAccounts(tx: DbTx, orgId: string): Promise<void> {
@@ -128,6 +122,9 @@ export type PostEntryParams = {
 export async function postJournalEntry(tx: DbTx, params: PostEntryParams): Promise<string> {
   if (params.lines.length === 0) throw new Error('Journal entry has no lines')
   if (params.description.trim().length === 0) throw new Error('Journal entry needs a description')
+
+  // قفل دورهٔ مالی: هر سندی که تاریخش در دورهٔ بسته باشد ثبت نمی‌شود
+  await assertPeriodOpen(tx, params.orgId, params.date)
 
   const chart = await loadChart(tx, params.orgId)
   const resolved: ResolvedLine[] = params.lines.map((line) => {
@@ -199,10 +196,7 @@ export async function reverseJournalEntry(
   const keyByAccountId = new Map<string, SystemAccountKey>()
   for (const [k, v] of Object.entries(chart.byKey)) keyByAccountId.set(v, k as SystemAccountKey)
 
-  const lines = await tx
-    .select()
-    .from(journalLines)
-    .where(eq(journalLines.entryId, params.entryId))
+  const lines = await tx.select().from(journalLines).where(eq(journalLines.entryId, params.entryId))
 
   // خطوط اصلی بدون جابه‌جایی بدهکار/بستانکار بازسازی می‌شوند؛
   // reverseLines در ادامه طرف‌ها را معکوس می‌کند.
@@ -230,6 +224,39 @@ export async function reverseJournalEntry(
   })
 }
 
+/* ────────────────────────── قفل دورهٔ مالی ────────────────────────── */
+
+/** تاریخ قفل دورهٔ مجموعه (ISO) یا null اگر قفلی فعال نباشد */
+export async function periodLockOf(conn: DbOrTx, orgId: string): Promise<string | null> {
+  const rows = await conn
+    .select({ settings: organizations.settings })
+    .from(organizations)
+    .where(eq(organizations.id, orgId))
+    .limit(1)
+  return (rows[0]?.settings as OrgSettings | null)?.closedBefore ?? null
+}
+
+/** سند با تاریخ ≤ تاریخ قفل قابل ثبت نیست (هم برای ثبت جدید و هم برای ابطال سند اصلی) */
+export async function assertPeriodOpen(conn: DbOrTx, orgId: string, date: string): Promise<void> {
+  const closedBefore = await periodLockOf(conn, orgId)
+  if (closedBefore && date <= closedBefore) throw new PeriodLockedError(closedBefore)
+}
+
+/** سند معکوس برای ابطال: تاریخ امروز (به وقت تهران) و بررسی قفل روی تاریخ سند اصلی */
+export async function reverseDocument(
+  tx: DbTx,
+  params: { orgId: string; userId: string; entryId: string; originalDate: string; description: string },
+): Promise<string> {
+  await assertPeriodOpen(tx, params.orgId, params.originalDate)
+  return reverseJournalEntry(tx, {
+    orgId: params.orgId,
+    userId: params.userId,
+    entryId: params.entryId,
+    date: todayISO(),
+    description: params.description,
+  })
+}
+
 /* ────────────────────────── مانده‌ها ────────────────────────── */
 
 export type AccountTotals = { debit: number; credit: number }
@@ -249,11 +276,7 @@ export async function accountTotals(
     })
     .from(journalLines)
     .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
-    .where(
-      opts.to
-        ? and(...conditions, sql`${journalEntries.date} <= ${opts.to}`)
-        : and(...conditions),
-    )
+    .where(opts.to ? and(...conditions, sql`${journalEntries.date} <= ${opts.to}`) : and(...conditions))
   const row = rows[0]
   return { debit: Number(row?.debit ?? 0), credit: Number(row?.credit ?? 0) }
 }

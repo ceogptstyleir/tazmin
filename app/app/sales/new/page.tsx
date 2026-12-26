@@ -1,13 +1,12 @@
 import Link from 'next/link'
-import { requirePagePermission } from '@/lib/auth-guards'
+import { hasPermission, requirePagePermission } from '@/lib/auth-guards'
 import { listParties, listProducts } from '@/lib/services/parties'
 import { listLots } from '@/lib/services/storage'
 import { listMoneyAccounts } from '@/lib/services/org'
-import { getOrgSettings } from '@/lib/services/common'
+import { getOrgSettingsById } from '@/lib/services/common'
 import { SaleForm } from '@/components/sale-form'
 import { PageHeader } from '@/components/ui'
 import { saleKindLabels, saleKinds, type SaleKind } from '@/lib/domain'
-import { db } from '@/lib/db'
 
 export const metadata = { title: 'فروش جدید' }
 
@@ -18,6 +17,9 @@ export default async function NewSalePage({ searchParams }: { searchParams: Sear
   const sp = await searchParams
   const kind: SaleKind = saleKinds.includes(sp.kind as SaleKind) ? (sp.kind as SaleKind) : 'commission'
 
+  // بهای تمام‌شده فقط برای دارندگان مجوز به کلاینت فرستاده می‌شود
+  const canManageCosts = hasPermission(ctx, 'costs.manage')
+
   const [customers, suppliers, partners, products, lots, moneyAccounts, settings] = await Promise.all([
     listParties(ctx.orgId, { kind: 'customer', onlyActive: true }),
     listParties(ctx.orgId, { kind: 'supplier', onlyActive: true }),
@@ -25,7 +27,7 @@ export default async function NewSalePage({ searchParams }: { searchParams: Sear
     listProducts(ctx.orgId, true),
     kind === 'storage' ? listLots(ctx.orgId, { status: 'open' }) : Promise.resolve([]),
     listMoneyAccounts(ctx.orgId),
-    getOrgSettings(db, ctx.orgId),
+    getOrgSettingsById(ctx.orgId),
   ])
 
   return (
@@ -80,9 +82,15 @@ export default async function NewSalePage({ searchParams }: { searchParams: Sear
           defaultCommissionBps: p.defaultCommissionBps,
           defaultLaborPerKg: p.defaultLaborPerKg,
         }))}
-        lots={lots.map((l) => ({ id: l.id, title: l.title, remainingWeightG: l.remainingWeightG, avgCostPerKg: l.avgCostPerKg }))}
+        lots={lots.map((l) => ({
+          id: l.id,
+          title: l.title,
+          remainingWeightG: l.remainingWeightG,
+          avgCostPerKg: canManageCosts ? l.avgCostPerKg : 0,
+        }))}
         accounts={moneyAccounts.map((a) => ({ id: a.id, name: a.name, subtype: a.subtype }))}
         rounding={settings.rounding}
+        canManageCosts={canManageCosts}
       />
     </div>
   )

@@ -55,11 +55,13 @@ describe('computeSaleLines', () => {
 
   it('rejects commission larger than the line and negative weights', () => {
     expect(() =>
-      computeSaleLines('commission', 'net_weight', [item({ netWeightG: 1000, unitPrice: 1000, commissionBps: 10_000, laborAmount: 1 })]),
+      computeSaleLines('commission', 'net_weight', [
+        item({ netWeightG: 1000, unitPrice: 1000, commissionBps: 10_000, laborAmount: 1 }),
+      ]),
     ).toThrow(CalcError)
-    expect(() => computeSaleLines('commission', 'net_weight', [item({ grossWeightG: 1000, tareWeightG: 2000, netWeightG: 0 })])).toThrow(
-      CalcError,
-    )
+    expect(() =>
+      computeSaleLines('commission', 'net_weight', [item({ grossWeightG: 1000, tareWeightG: 2000, netWeightG: 0 })]),
+    ).toThrow(CalcError)
   })
 
   it('weightLineTotal rounds to the nearest rial', () => {
@@ -71,7 +73,14 @@ describe('computeSaleLines', () => {
 describe('computePurchaseLines', () => {
   it('uses weight when present, count otherwise', () => {
     const res = computePurchaseLines([
-      { description: 'پرتقال', count: 0, grossWeightG: 52_000, tareWeightG: 2_000, netWeightG: 50_000, unitPrice: 40_000 },
+      {
+        description: 'پرتقال',
+        count: 0,
+        grossWeightG: 52_000,
+        tareWeightG: 2_000,
+        netWeightG: 50_000,
+        unitPrice: 40_000,
+      },
       { description: 'کارتن', count: 5, grossWeightG: 0, tareWeightG: 0, netWeightG: 0, unitPrice: 20_000 },
     ])
     expect(res.items[0]?.lineTotal).toBe(2_000_000)
@@ -90,9 +99,12 @@ describe('computePartnerShares', () => {
     ])
     expect(shares[0]?.shareAmount).toBe(300_000)
     expect(shares[1]?.shareAmount).toBe(200_000)
-    expect(() => computePartnerShares(1_000_000, [{ partnerId: 'a', shareBps: 6000 }, { partnerId: 'b', shareBps: 5000 }])).toThrow(
-      CalcError,
-    )
+    expect(() =>
+      computePartnerShares(1_000_000, [
+        { partnerId: 'a', shareBps: 6000 },
+        { partnerId: 'b', shareBps: 5000 },
+      ]),
+    ).toThrow(CalcError)
     expect(() =>
       computePartnerShares(1_000_000, [
         { partnerId: 'a', shareBps: 1000 },

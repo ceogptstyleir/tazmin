@@ -16,18 +16,37 @@ import {
   type SaleMode,
   type SaleType,
 } from '@/lib/domain'
-import {
-  computeCommissionTotals,
-  computeTradeTotals,
-  supplierNetPayable,
-} from '@/lib/accounting/postings'
+import { computeCommissionTotals, computeTradeTotals, supplierNetPayable } from '@/lib/accounting/postings'
 import { CalcError, computePartnerShares, computeSaleLines } from '@/lib/accounting/sale-calc'
-import { formatKg, formatRial, parseIntegerInput, parseKgToGrams, parsePercentToBps, gramsToKgString } from '@/lib/money'
+import {
+  formatKg,
+  formatRial,
+  parseIntegerInput,
+  parseKgToGrams,
+  parsePercentToBps,
+  gramsToKgString,
+} from '@/lib/money'
 import { todayISO } from '@/lib/dates'
 
 type Option = { id: string; name: string }
 type ProductOption = Option & { defaultCommissionBps: number; defaultLaborPerKg: number }
 type LotOption = { id: string; title: string; remainingWeightG: number; avgCostPerKg: number }
+
+type SaleFormProps = {
+  kind: 'commission' | 'trade' | 'storage'
+  customers: Option[]
+  suppliers: Option[]
+  partners: Option[]
+  products: ProductOption[]
+  lots: LotOption[]
+  accounts: AccountOption[]
+  rounding: RoundingMode
+  /**
+   * مجوز «مدیریت بهای تمام‌شده»: بدون آن فیلد بهای تمام‌شده، میانگین بهای بار و سود سند
+   * نمایش داده نمی‌شود و بهای دستی کاربر در سرور هم نادیده گرفته می‌شود.
+   */
+  canManageCosts: boolean
+}
 type AccountOption = { id: string; name: string; subtype: 'cash' | 'bank' }
 
 type ItemRow = {
@@ -83,16 +102,8 @@ export function SaleForm({
   lots,
   accounts,
   rounding,
-}: {
-  kind: 'commission' | 'trade' | 'storage'
-  customers: Option[]
-  suppliers: Option[]
-  partners: Option[]
-  products: ProductOption[]
-  lots: LotOption[]
-  accounts: AccountOption[]
-  rounding: RoundingMode
-}) {
+  canManageCosts,
+}: SaleFormProps) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
@@ -166,9 +177,7 @@ export function SaleForm({
 
     try {
       const computed = computeSaleLines(kind, mode, rawItems)
-      const expenseTotal = isCommission
-        ? expenses.reduce((s, e) => s + (parseIntegerInput(e.amount) ?? 0), 0)
-        : 0
+      const expenseTotal = isCommission ? expenses.reduce((s, e) => s + (parseIntegerInput(e.amount) ?? 0), 0) : 0
 
       let roundingDiff = 0
       let netTotal = 0
@@ -191,14 +200,11 @@ export function SaleForm({
         roundingDiff = t.rounding
         netTotal = t.netTotal
         if (kind === 'trade') {
-          cogs = parseIntegerInput(costTotal) ?? 0
+          cogs = canManageCosts ? (parseIntegerInput(costTotal) ?? 0) : 0
         } else {
           const lot = lots.find((l) => l.id === lotId)
           if (lot) {
-            cogs =
-              computed.totalNetWeightG >= lot.remainingWeightG
-                ? Math.round((lot.avgCostPerKg * computed.totalNetWeightG) / 1000)
-                : Math.round((lot.avgCostPerKg * computed.totalNetWeightG) / 1000)
+            cogs = Math.round((lot.avgCostPerKg * computed.totalNetWeightG) / 1000)
           }
         }
         profitBase = Math.max(0, computed.subtotal - cogs)
@@ -232,10 +238,11 @@ export function SaleForm({
     } catch (e) {
       return { ok: false as const, message: e instanceof CalcError ? e.message : 'محاسبه ممکن نشد' }
     }
-  }, [items, expenses, shareRows, kind, mode, rounding, isCommission, costTotal, lots, lotId, products])
+  }, [items, expenses, shareRows, kind, mode, rounding, isCommission, costTotal, lots, lotId, products, canManageCosts])
 
   const selectedLot = lots.find((l) => l.id === lotId)
-  const overLot = selectedLot && preview.ok && kind === 'storage' && preview.computed.totalNetWeightG > selectedLot.remainingWeightG
+  const overLot =
+    selectedLot && preview.ok && kind === 'storage' && preview.computed.totalNetWeightG > selectedLot.remainingWeightG
 
   function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -248,7 +255,9 @@ export function SaleForm({
     if (overLot) return setError('وزن فروش از وزن باقیماندهٔ بار سردخانه بیشتر است.')
     if (preview.netTotal <= 0) return setError('مبلغ سند باید بزرگ‌تر از صفر باشد.')
 
-    const validItems = items.filter((r) => r.description.trim() !== '' || r.productId !== '' || r.netKg !== '' || r.count !== '')
+    const validItems = items.filter(
+      (r) => r.description.trim() !== '' || r.productId !== '' || r.netKg !== '' || r.count !== '',
+    )
     const base = {
       customerId,
       date,
@@ -295,7 +304,7 @@ export function SaleForm({
             })),
           }
         : kind === 'trade'
-          ? { ...base, kind: 'trade' as const, costTotal: parseIntegerInput(costTotal) ?? 0 }
+          ? { ...base, kind: 'trade' as const, costTotal: canManageCosts ? (parseIntegerInput(costTotal) ?? 0) : 0 }
           : { ...base, kind: 'storage' as const, lotId }
 
     startTransition(async () => {
@@ -329,7 +338,12 @@ export function SaleForm({
           {isCommission ? (
             <label className="block">
               <span className="field-label">فروشندهٔ بار (صاحب بار)</span>
-              <select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} required className="field-input">
+              <select
+                value={supplierId}
+                onChange={(e) => setSupplierId(e.target.value)}
+                required
+                className="field-input"
+              >
                 <option value="">انتخاب فروشنده…</option>
                 {suppliers.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -347,7 +361,8 @@ export function SaleForm({
                 <option value="">انتخاب بار…</option>
                 {lots.map((l) => (
                   <option key={l.id} value={l.id}>
-                    {l.title} — مانده {formatKg(l.remainingWeightG)} — میانگین {formatRial(l.avgCostPerKg)}/کیلو
+                    {l.title} — مانده {formatKg(l.remainingWeightG)}
+                    {canManageCosts ? ` — میانگین بهای تمام‌شده ${formatRial(l.avgCostPerKg)}/کیلو` : ''}
                   </option>
                 ))}
               </select>
@@ -356,7 +371,13 @@ export function SaleForm({
 
           <label className="block">
             <span className="field-label">تاریخ</span>
-            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="field-input" dir="ltr" />
+            <input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className="field-input"
+              dir="ltr"
+            />
           </label>
 
           <label className="block">
@@ -381,25 +402,45 @@ export function SaleForm({
             </select>
           </label>
 
-          {kind === 'trade' ? (
+          {kind === 'trade' && canManageCosts ? (
             <label className="block">
               <span className="field-label">بهای تمام‌شدهٔ کل بار (ریال)</span>
-              <input value={costTotal} onChange={(e) => setCostTotal(e.target.value)} className="field-input" dir="ltr" inputMode="numeric" placeholder="۰" />
+              <input
+                value={costTotal}
+                onChange={(e) => setCostTotal(e.target.value)}
+                className="field-input"
+                dir="ltr"
+                inputMode="numeric"
+                placeholder="۰"
+              />
             </label>
           ) : null}
         </div>
         {mode === 'count' ? (
           <p className="text-[11px] text-[var(--muted-foreground)]">در حالت «تعداد»، قیمت واحد به ازای هر عدد است.</p>
         ) : (
-          <p className="text-[11px] text-[var(--muted-foreground)]">قیمت واحد به ازای هر کیلوگرم است؛ وزن‌ها را به کیلوگرم وارد کنید (مثلاً ۱۲٫۵).</p>
+          <p className="text-[11px] text-[var(--muted-foreground)]">
+            قیمت واحد به ازای هر کیلوگرم است؛ وزن‌ها را به کیلوگرم وارد کنید (مثلاً ۱۲٫۵).
+          </p>
         )}
+        {saleType === 'cash' ? (
+          <p className="rounded-lg bg-[var(--muted)] px-3 py-2 text-[11px] text-[var(--muted-foreground)]">
+            فروش نقدی: مبلغ سند در همان لحظه به‌عنوان دریافت نقدی ثبت می‌شود (بدهکار حساب «صندوق» پیش‌فرض، بستانکار حساب
+            مشتری) و ماندهٔ مشتری کاهش می‌یابد. اگر مشتری بابت این بار چک یا واریز بانکی می‌دهد، سند را «نسیه» ثبت کنید و
+            دریافت را از بخش امور مالی ثبت نمایید.
+          </p>
+        ) : null}
       </div>
 
       {/* ردیف‌های بار */}
       <div className="card p-4">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-sm font-bold">ریز بار</h2>
-          <button type="button" onClick={() => setItems((r) => [...r, emptyItem()])} className="btn-secondary h-9 px-3 text-xs">
+          <button
+            type="button"
+            onClick={() => setItems((r) => [...r, emptyItem()])}
+            className="btn-secondary h-9 px-3 text-xs"
+          >
             ＋ ردیف جدید
           </button>
         </div>
@@ -421,7 +462,11 @@ export function SaleForm({
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <label className="block col-span-2">
                   <span className="field-label">کالا (اختیاری)</span>
-                  <select value={row.productId} onChange={(e) => pickProduct(row.key, e.target.value)} className="field-input">
+                  <select
+                    value={row.productId}
+                    onChange={(e) => pickProduct(row.key, e.target.value)}
+                    className="field-input"
+                  >
                     <option value="">— بدون کالای ثبت‌شده —</option>
                     {products.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -432,37 +477,86 @@ export function SaleForm({
                 </label>
                 <label className="block col-span-2">
                   <span className="field-label">شرح</span>
-                  <input value={row.description} onChange={(e) => updateItem(row.key, { description: e.target.value })} className="field-input" placeholder="مثلاً: سیب گلاب درجه یک" />
+                  <input
+                    value={row.description}
+                    onChange={(e) => updateItem(row.key, { description: e.target.value })}
+                    className="field-input"
+                    placeholder="مثلاً: سیب گلاب درجه یک"
+                  />
                 </label>
                 <label className="block">
                   <span className="field-label">تعداد / ظرف</span>
-                  <input value={row.count} onChange={(e) => updateItem(row.key, { count: e.target.value })} className="field-input text-left" dir="ltr" inputMode="numeric" />
+                  <input
+                    value={row.count}
+                    onChange={(e) => updateItem(row.key, { count: e.target.value })}
+                    className="field-input text-left"
+                    dir="ltr"
+                    inputMode="numeric"
+                  />
                 </label>
                 <label className="block">
                   <span className="field-label">وزن با ظرف (کیلو)</span>
-                  <input value={row.grossKg} onChange={(e) => updateItem(row.key, { grossKg: e.target.value })} className="field-input text-left" dir="ltr" inputMode="decimal" />
+                  <input
+                    value={row.grossKg}
+                    onChange={(e) => updateItem(row.key, { grossKg: e.target.value })}
+                    className="field-input text-left"
+                    dir="ltr"
+                    inputMode="decimal"
+                  />
                 </label>
                 <label className="block">
                   <span className="field-label">وزن ظرف (کیلو)</span>
-                  <input value={row.tareKg} onChange={(e) => updateItem(row.key, { tareKg: e.target.value })} className="field-input text-left" dir="ltr" inputMode="decimal" />
+                  <input
+                    value={row.tareKg}
+                    onChange={(e) => updateItem(row.key, { tareKg: e.target.value })}
+                    className="field-input text-left"
+                    dir="ltr"
+                    inputMode="decimal"
+                  />
                 </label>
                 <label className="block">
                   <span className="field-label">وزن خالص (کیلو)</span>
-                  <input value={row.netKg} onChange={(e) => updateItem(row.key, { netKg: e.target.value })} className="field-input text-left" dir="ltr" inputMode="decimal" />
+                  <input
+                    value={row.netKg}
+                    onChange={(e) => updateItem(row.key, { netKg: e.target.value })}
+                    className="field-input text-left"
+                    dir="ltr"
+                    inputMode="decimal"
+                  />
                 </label>
                 <label className="block">
                   <span className="field-label">{mode === 'count' ? 'قیمت هر عدد (ریال)' : 'قیمت هر کیلو (ریال)'}</span>
-                  <input value={row.unitPrice} onChange={(e) => updateItem(row.key, { unitPrice: e.target.value })} className="field-input text-left" dir="ltr" inputMode="numeric" />
+                  <input
+                    value={row.unitPrice}
+                    onChange={(e) => updateItem(row.key, { unitPrice: e.target.value })}
+                    className="field-input text-left"
+                    dir="ltr"
+                    inputMode="numeric"
+                  />
                 </label>
                 {isCommission ? (
                   <>
                     <label className="block">
                       <span className="field-label">کارمزد (٪)</span>
-                      <input value={row.commissionPct} onChange={(e) => updateItem(row.key, { commissionPct: e.target.value })} className="field-input text-left" dir="ltr" inputMode="decimal" placeholder="۰" />
+                      <input
+                        value={row.commissionPct}
+                        onChange={(e) => updateItem(row.key, { commissionPct: e.target.value })}
+                        className="field-input text-left"
+                        dir="ltr"
+                        inputMode="decimal"
+                        placeholder="۰"
+                      />
                     </label>
                     <label className="block">
                       <span className="field-label">کارگری (ریال)</span>
-                      <input value={row.laborAmount} onChange={(e) => updateItem(row.key, { laborAmount: e.target.value })} className="field-input text-left" dir="ltr" inputMode="numeric" placeholder="۰" />
+                      <input
+                        value={row.laborAmount}
+                        onChange={(e) => updateItem(row.key, { laborAmount: e.target.value })}
+                        className="field-input text-left"
+                        dir="ltr"
+                        inputMode="numeric"
+                        placeholder="۰"
+                      />
                     </label>
                   </>
                 ) : null}
@@ -509,19 +603,40 @@ export function SaleForm({
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                     <label className="block col-span-2">
                       <span className="field-label">عنوان</span>
-                      <input value={ex.title} onChange={(e) => updateExpense(ex.key, { title: e.target.value })} className="field-input" placeholder="مثلاً: کرایه تا میدان" />
+                      <input
+                        value={ex.title}
+                        onChange={(e) => updateExpense(ex.key, { title: e.target.value })}
+                        className="field-input"
+                        placeholder="مثلاً: کرایه تا میدان"
+                      />
                     </label>
                     <label className="block">
                       <span className="field-label">مبلغ (ریال)</span>
-                      <input value={ex.amount} onChange={(e) => updateExpense(ex.key, { amount: e.target.value })} className="field-input text-left" dir="ltr" inputMode="numeric" />
+                      <input
+                        value={ex.amount}
+                        onChange={(e) => updateExpense(ex.key, { amount: e.target.value })}
+                        className="field-input text-left"
+                        dir="ltr"
+                        inputMode="numeric"
+                      />
                     </label>
                     <label className="block">
                       <span className="field-label">تاریخ</span>
-                      <input type="date" value={ex.expenseDate} onChange={(e) => updateExpense(ex.key, { expenseDate: e.target.value })} className="field-input" dir="ltr" />
+                      <input
+                        type="date"
+                        value={ex.expenseDate}
+                        onChange={(e) => updateExpense(ex.key, { expenseDate: e.target.value })}
+                        className="field-input"
+                        dir="ltr"
+                      />
                     </label>
                     <label className="block">
                       <span className="field-label">نحوهٔ پرداخت</span>
-                      <select value={ex.paymentMethod} onChange={(e) => updateExpense(ex.key, { paymentMethod: e.target.value as PaymentMethod })} className="field-input">
+                      <select
+                        value={ex.paymentMethod}
+                        onChange={(e) => updateExpense(ex.key, { paymentMethod: e.target.value as PaymentMethod })}
+                        className="field-input"
+                      >
                         {paymentMethods.map((m) => (
                           <option key={m} value={m}>
                             {paymentMethodLabels[m]}
@@ -532,7 +647,11 @@ export function SaleForm({
                     {ex.paymentMethod === 'bank' ? (
                       <label className="block">
                         <span className="field-label">حساب بانکی</span>
-                        <select value={ex.accountId} onChange={(e) => updateExpense(ex.key, { accountId: e.target.value })} className="field-input">
+                        <select
+                          value={ex.accountId}
+                          onChange={(e) => updateExpense(ex.key, { accountId: e.target.value })}
+                          className="field-input"
+                        >
                           {bankAccounts.map((a) => (
                             <option key={a.id} value={a.id}>
                               {a.name}
@@ -544,12 +663,33 @@ export function SaleForm({
                   </div>
                   {ex.paymentMethod === 'cheque' ? (
                     <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
-                      <input value={ex.chequeNo} onChange={(e) => updateExpense(ex.key, { chequeNo: e.target.value })} className="field-input" dir="ltr" placeholder="شماره چک" />
-                      <input value={ex.bankName} onChange={(e) => updateExpense(ex.key, { bankName: e.target.value })} className="field-input" placeholder="بانک" />
-                      <input type="date" value={ex.chequeDueDate} onChange={(e) => updateExpense(ex.key, { chequeDueDate: e.target.value })} className="field-input" dir="ltr" />
+                      <input
+                        value={ex.chequeNo}
+                        onChange={(e) => updateExpense(ex.key, { chequeNo: e.target.value })}
+                        className="field-input"
+                        dir="ltr"
+                        placeholder="شماره چک"
+                      />
+                      <input
+                        value={ex.bankName}
+                        onChange={(e) => updateExpense(ex.key, { bankName: e.target.value })}
+                        className="field-input"
+                        placeholder="بانک"
+                      />
+                      <input
+                        type="date"
+                        value={ex.chequeDueDate}
+                        onChange={(e) => updateExpense(ex.key, { chequeDueDate: e.target.value })}
+                        className="field-input"
+                        dir="ltr"
+                      />
                     </div>
                   ) : null}
-                  <button type="button" onClick={() => setExpenses((rows) => rows.filter((r) => r.key !== ex.key))} className="mt-2 text-[11px] text-[var(--destructive)]">
+                  <button
+                    type="button"
+                    onClick={() => setExpenses((rows) => rows.filter((r) => r.key !== ex.key))}
+                    className="mt-2 text-[11px] text-[var(--destructive)]"
+                  >
                     حذف هزینه
                   </button>
                 </div>
@@ -573,14 +713,22 @@ export function SaleForm({
           </button>
         </div>
         {partners.length === 0 ? (
-          <p className="text-xs text-[var(--muted-foreground)]">شریکی ثبت نشده است. از بخش طرف‌حساب‌ها شریک اضافه کنید.</p>
+          <p className="text-xs text-[var(--muted-foreground)]">
+            شریکی ثبت نشده است. از بخش طرف‌حساب‌ها شریک اضافه کنید.
+          </p>
         ) : shareRows.length === 0 ? (
           <p className="text-xs text-[var(--muted-foreground)]">بدون شریک — کل سود سند برای مجموعه است.</p>
         ) : (
           <div className="space-y-2">
             {shareRows.map((p) => (
               <div key={p.key} className="flex items-center gap-2">
-                <select value={p.partnerId} onChange={(e) => setShareRows((rows) => rows.map((r) => (r.key === p.key ? { ...r, partnerId: e.target.value } : r)))} className="field-input flex-1">
+                <select
+                  value={p.partnerId}
+                  onChange={(e) =>
+                    setShareRows((rows) => rows.map((r) => (r.key === p.key ? { ...r, partnerId: e.target.value } : r)))
+                  }
+                  className="field-input flex-1"
+                >
                   <option value="">انتخاب شریک…</option>
                   {partners.map((x) => (
                     <option key={x.id} value={x.id}>
@@ -588,8 +736,21 @@ export function SaleForm({
                     </option>
                   ))}
                 </select>
-                <input value={p.sharePct} onChange={(e) => setShareRows((rows) => rows.map((r) => (r.key === p.key ? { ...r, sharePct: e.target.value } : r)))} className="field-input w-24 text-left" dir="ltr" inputMode="decimal" placeholder="سهم ٪" />
-                <button type="button" onClick={() => setShareRows((rows) => rows.filter((r) => r.key !== p.key))} className="text-xs text-[var(--destructive)]">
+                <input
+                  value={p.sharePct}
+                  onChange={(e) =>
+                    setShareRows((rows) => rows.map((r) => (r.key === p.key ? { ...r, sharePct: e.target.value } : r)))
+                  }
+                  className="field-input w-24 text-left"
+                  dir="ltr"
+                  inputMode="decimal"
+                  placeholder="سهم ٪"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShareRows((rows) => rows.filter((r) => r.key !== p.key))}
+                  className="text-xs text-[var(--destructive)]"
+                >
                   حذف
                 </button>
               </div>
@@ -613,24 +774,30 @@ export function SaleForm({
                 <Row label="کرایه و مخارج" value={formatRial(preview.expenseTotal)} />
                 <Row label="مبلغ صافی (سهم فروشنده)" value={formatRial(preview.supplierNet)} strong />
               </>
-            ) : (
+            ) : canManageCosts ? (
               <>
                 <Row label="بهای تمام‌شده" value={formatRial(preview.cogs)} />
                 <Row label="سود سند" value={formatRial(preview.profitBase)} />
               </>
-            )}
+            ) : null}
             {preview.roundingDiff !== 0 ? <Row label="اختلاف رُند" value={formatRial(preview.roundingDiff)} /> : null}
             <div className="mt-2 flex items-center justify-between border-t border-[var(--border)] pt-2">
               <span className="font-bold">{isCommission ? 'مبلغ قابل دریافت از مشتری' : 'مبلغ کل فروش'}</span>
               <span className="text-base font-extrabold text-[var(--primary)]">{formatRial(preview.netTotal)}</span>
             </div>
             {preview.computed.totalNetWeightG > 0 ? (
-              <p className="text-[11px] text-[var(--muted-foreground)]">وزن خالص کل: {formatKg(preview.computed.totalNetWeightG)}</p>
+              <p className="text-[11px] text-[var(--muted-foreground)]">
+                وزن خالص کل: {formatKg(preview.computed.totalNetWeightG)}
+              </p>
             ) : null}
-            {overLot ? <p className="text-[11px] text-[var(--destructive)]">وزن فروش از وزن باقیماندهٔ بار سردخانه بیشتر است.</p> : null}
+            {overLot ? (
+              <p className="text-[11px] text-[var(--destructive)]">وزن فروش از وزن باقیماندهٔ بار سردخانه بیشتر است.</p>
+            ) : null}
             {preview.partnerShares.length > 0 ? (
               <p className="text-[11px] text-[var(--muted-foreground)]">
-                سهم شرکا: {preview.partnerShares.reduce((s, p) => s + p.shareAmount, 0).toLocaleString('fa-IR')} ریال
+                {isCommission || canManageCosts
+                  ? `سهم شرکا: ${preview.partnerShares.reduce((s, p) => s + p.shareAmount, 0).toLocaleString('fa-IR')} ریال`
+                  : `سهم ${preview.partnerShares.length} شریک پس از ثبت، بر پایهٔ بهای تمام‌شدهٔ بار محاسبه و ثبت می‌شود.`}
               </p>
             ) : null}
           </>

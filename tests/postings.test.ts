@@ -52,7 +52,11 @@ describe('commissionSalePosting', () => {
     expect(lineOf(lines, 'receivable', 'cust-1')[0]?.debit).toBe(10_000_000)
     // فروشنده = کل فروش بستانکار و کسورات بدهکار → خالص ۹٬۲۰۰٬۰۰۰
     expect(lineOf(lines, 'payable', 'sup-1').find((l) => l.credit)?.credit).toBe(10_000_000)
-    expect(lineOf(lines, 'payable', 'sup-1').filter((l) => l.debit).reduce((s, l) => s + (l.debit ?? 0), 0)).toBe(800_000)
+    expect(
+      lineOf(lines, 'payable', 'sup-1')
+        .filter((l) => l.debit)
+        .reduce((s, l) => s + (l.debit ?? 0), 0),
+    ).toBe(800_000)
     // درآمدها
     expect(lineOf(lines, 'income_commission')[0]?.credit).toBe(500_000)
     expect(lineOf(lines, 'income_labor')[0]?.credit).toBe(100_000)
@@ -93,14 +97,19 @@ describe('commissionSalePosting', () => {
 
   it('rejects inconsistent totals and deductions above subtotal', () => {
     expect(() => commissionSalePosting({ ...base, netTotal: 9_999_999 })).toThrow('inconsistent')
-    expect(() =>
-      commissionSalePosting({ ...base, commissionTotal: 10_000_000, netTotal: 10_000_000 }),
-    ).toThrow('Deductions')
+    expect(() => commissionSalePosting({ ...base, commissionTotal: 10_000_000, netTotal: 10_000_000 })).toThrow(
+      'Deductions',
+    )
   })
 
   it('supplier net payable is subtotal minus commission, labor and expenses', () => {
     expect(
-      supplierNetPayable({ subtotal: 10_000_000, commissionTotal: 500_000, laborTotal: 100_000, expenseTotal: 200_000 }),
+      supplierNetPayable({
+        subtotal: 10_000_000,
+        commissionTotal: 500_000,
+        laborTotal: 100_000,
+        expenseTotal: 200_000,
+      }),
     ).toBe(9_200_000)
   })
 })
@@ -123,6 +132,77 @@ describe('tradeSalePosting', () => {
     expect(lineOf(lines, 'income_sales')[0]?.credit).toBe(5_000_000)
     expect(lineOf(lines, 'cogs')[0]?.debit).toBe(4_200_000)
     expect(lineOf(lines, 'inventory_storage')[0]?.credit).toBe(4_200_000)
+  })
+
+  it('posts a cash sale as money received in the same entry (no open receivable)', () => {
+    const totals = computeTradeTotals({ subtotal: 5_000_000, roundingMode: 'none' })
+    const lines = tradeSalePosting({
+      date: '2026-12-25',
+      number: 4,
+      customerId: 'cust-1',
+      subtotal: 5_000_000,
+      rounding: totals.rounding,
+      netTotal: totals.netTotal,
+      cogs: 0,
+      fromStorage: false,
+      partners: [],
+      cashAccountId: 'acc-cash',
+    })
+    expect(sum(lines, 'debit')).toBe(sum(lines, 'credit'))
+    // بدهکار صندوق / بستانکار مشتری به مبلغ کامل → ماندهٔ مشتری صفر می‌ماند
+    const cash = lines.filter((l) => l.accountId === 'acc-cash')
+    expect(cash.reduce((s, l) => s + (l.debit ?? 0), 0)).toBe(5_000_000)
+    expect(cash.reduce((s, l) => s + (l.credit ?? 0), 0)).toBe(0)
+    const receivable = lineOf(lines, 'receivable', 'cust-1')
+    expect(receivable.reduce((s, l) => s + (l.debit ?? 0) - (l.credit ?? 0), 0)).toBe(0)
+    expect(receivable.find((l) => l.credit)?.credit).toBe(5_000_000)
+  })
+
+  it('leaves the receivable open when no cash account is given', () => {
+    const totals = computeTradeTotals({ subtotal: 5_000_000, roundingMode: 'none' })
+    const lines = tradeSalePosting({
+      date: '2026-12-25',
+      number: 5,
+      customerId: 'cust-1',
+      subtotal: 5_000_000,
+      rounding: totals.rounding,
+      netTotal: totals.netTotal,
+      cogs: 0,
+      fromStorage: false,
+      partners: [],
+      cashAccountId: null,
+    })
+    expect(lineOf(lines, 'receivable', 'cust-1').reduce((s, l) => s + (l.debit ?? 0), 0)).toBe(5_000_000)
+    expect(lineOf(lines, 'receivable', 'cust-1').some((l) => l.credit)).toBe(false)
+  })
+})
+
+describe('commission cash sale', () => {
+  it('adds the receipt lines to a commission sale without breaking the balance', () => {
+    const base = {
+      date: '2026-12-25',
+      number: 6,
+      customerId: 'cust-1',
+      supplierId: 'sup-1',
+      saleType: 'cash' as const,
+      subtotal: 10_000_000,
+      commissionTotal: 500_000,
+      laborTotal: 100_000,
+      expenseTotal: 200_000,
+      rounding: 0,
+      netTotal: 10_000_000,
+      expenses: [{ title: 'کرایه', amount: 200_000, paymentMethod: 'cash' as const, accountId: 'acc-cash' }],
+      partners: [],
+      cashAccountId: 'acc-cash',
+    }
+    const lines = commissionSalePosting(base)
+    expect(sum(lines, 'debit')).toBe(sum(lines, 'credit'))
+    const receivable = lineOf(lines, 'receivable', 'cust-1')
+    expect(receivable.reduce((s, l) => s + (l.debit ?? 0) - (l.credit ?? 0), 0)).toBe(0)
+    // صندوق: کرایه بستانکار ۲۰۰٬۰۰۰ و رسید نقدی بدهکار ۱۰٬۰۰۰٬۰۰۰
+    const cash = lines.filter((l) => l.accountId === 'acc-cash')
+    expect(cash.reduce((s, l) => s + (l.debit ?? 0), 0)).toBe(10_000_000)
+    expect(cash.reduce((s, l) => s + (l.credit ?? 0), 0)).toBe(200_000)
   })
 })
 
@@ -219,9 +299,9 @@ describe('cheque lifecycle postings', () => {
   })
 
   it('rejects invalid transitions', () => {
-    expect(() =>
-      chequeEventPosting({ ...base, direction: 'received', from: 'cleared', to: 'deposited' }),
-    ).toThrow('Invalid')
+    expect(() => chequeEventPosting({ ...base, direction: 'received', from: 'cleared', to: 'deposited' })).toThrow(
+      'Invalid',
+    )
   })
 })
 

@@ -159,7 +159,10 @@ export function applyBps(amount: number, bps: number): number {
 /**
  * رُند کردن مبلغ صافی. خروجی: مبلغ رُندشده و «اختلاف رُند» (مثبت = به نفع صندوق).
  */
-export function roundAmount(amount: number, mode: 'none' | 'nearest_1000' | 'nearest_10000'): {
+export function roundAmount(
+  amount: number,
+  mode: 'none' | 'nearest_1000' | 'nearest_10000',
+): {
   rounded: number
   diff: number
 } {

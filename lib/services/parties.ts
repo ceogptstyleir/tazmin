@@ -3,21 +3,28 @@ import { and, asc, desc, eq, like, or, sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { journalEntries, journalLines, parties, products, type Party, type Product } from '@/lib/db/schema'
 import type { SessionContext } from '@/lib/auth-guards'
+import { hasPermission, assertPermission } from '@/lib/auth-guards'
 import { writeAudit } from '@/lib/audit'
-import { NotFoundError } from '@/lib/errors'
+import { ForbiddenError, NotFoundError, ValidationError } from '@/lib/errors'
 import { partyAccountKey } from '@/lib/accounting/chart'
 import { openingBalancePosting } from '@/lib/accounting/postings'
 import { postJournalEntry } from '@/lib/accounting/ledger'
 import { todayISO } from '@/lib/dates'
 import { parseInput } from '@/lib/services/common'
 import type { PartyKind } from '@/lib/domain'
+import { pageBounds, pageResult, type PageInput, type PageResult } from '@/lib/pagination'
 import { partyInputSchema, productInputSchema } from '@/lib/validation/schemas'
 import type { PartyInput, ProductInput } from '@/lib/validation/schemas'
 
 /* ────────────────────────── طرف‌حساب‌ها ────────────────────────── */
 
 export async function createParty(ctx: SessionContext, rawInput: unknown): Promise<{ id: string }> {
+  assertPermission(ctx, 'parties.manage')
   const input = parseInput(partyInputSchema, rawInput) as PartyInput
+  // ماندهٔ اولیه یک سند دفتر کل است؛ ثبتش به مجوز مالی نیاز دارد
+  if (input.openingBalance !== 0 && !hasPermission(ctx, 'finance.create')) {
+    throw new ForbiddenError('ثبت ماندهٔ اولیه به مجوز ثبت اسناد مالی نیاز دارد.')
+  }
 
   return db.transaction(async (tx) => {
     const id = crypto.randomUUID()
@@ -64,17 +71,31 @@ export async function createParty(ctx: SessionContext, rawInput: unknown): Promi
   })
 }
 
-/** ویرایش اطلاعات هویتی؛ ماندهٔ اولیه پس از ثبت تغییرناپذیر است (سند مالی) */
+/**
+ * ویرایش اطلاعات هویتی؛ ماندهٔ اولیه پس از ثبت تغییرناپذیر است (سند مالی).
+ * نوع طرف‌حساب بعد از ثبت اولین سند دفتر کل قابل تغییر نیست، چون تاریخچهٔ حساب بین
+ * «دریافتی/پرداختنی/شرکا» جابه‌جا می‌شد.
+ */
 export async function updateParty(ctx: SessionContext, partyId: string, rawInput: unknown): Promise<void> {
+  assertPermission(ctx, 'parties.manage')
   const input = parseInput(partyInputSchema, rawInput) as PartyInput
   await db.transaction(async (tx) => {
     const rows = await tx
       .select()
       .from(parties)
       .where(and(eq(parties.orgId, ctx.orgId), eq(parties.id, partyId)))
-      .limit(1)
+      .for('update')
     const party = rows[0]
     if (!party) throw new NotFoundError('طرف‌حساب پیدا نشد.')
+
+    if (input.kind !== party.kind) {
+      const posted = await tx
+        .select({ id: journalLines.id })
+        .from(journalLines)
+        .where(and(eq(journalLines.orgId, ctx.orgId), eq(journalLines.partyId, party.id)))
+        .limit(1)
+      if (posted[0]) throw new ValidationError('این طرف‌حساب سند مالی دارد و نوعش قابل تغییر نیست.')
+    }
 
     await tx
       .update(parties)
@@ -101,6 +122,8 @@ export async function updateParty(ctx: SessionContext, partyId: string, rawInput
 }
 
 export async function setPartyActive(ctx: SessionContext, partyId: string, isActive: boolean): Promise<void> {
+  assertPermission(ctx, 'parties.manage')
+  if (typeof isActive !== 'boolean') throw new ValidationError('مقدار «فعال» نامعتبر است.')
   await db.transaction(async (tx) => {
     const rows = await tx
       .select({ id: parties.id, name: parties.name })
@@ -126,26 +149,59 @@ export async function listParties(
   orgId: string,
   filters: { kind?: PartyKind; q?: string; onlyActive?: boolean } = {},
 ): Promise<PartyRow[]> {
+  const rows = await partiesQuery(orgId, filters).limit(500)
+  return rows.map((r) => ({ ...r.party, net: Number(r.net) }))
+}
+
+/** فهرست صفحه‌بندی‌شدهٔ طرف‌حساب‌ها برای صفحهٔ مدیریت */
+export async function listPartiesPage(
+  orgId: string,
+  filters: { kind?: PartyKind; q?: string; onlyActive?: boolean } & PageInput = {},
+): Promise<PageResult<PartyRow>> {
+  const bounds = pageBounds(filters)
+  const conditions = partyConditions(orgId, filters)
+  const [rows, totals] = await Promise.all([
+    partiesQuery(orgId, filters).limit(bounds.limit).offset(bounds.offset),
+    db
+      .select({ total: sql<string>`count(*)` })
+      .from(parties)
+      .where(and(...conditions)),
+  ])
+  return pageResult(
+    rows.map((r) => ({ ...r.party, net: Number(r.net) })),
+    Number(totals[0]?.total ?? 0),
+    bounds,
+  )
+}
+
+function partyConditions(orgId: string, filters: { kind?: PartyKind; q?: string; onlyActive?: boolean }) {
   const conditions = [eq(parties.orgId, orgId)]
   if (filters.kind) conditions.push(eq(parties.kind, filters.kind))
   if (filters.onlyActive) conditions.push(eq(parties.isActive, true))
   if (filters.q) {
-    const term = `%${filters.q.replace(/[%_]/g, '')}%`
+    const term = `%${filters.q.replace(/[%_\\]/g, (m) => `\\${m}`)}%`
     const search = or(like(parties.name, term), like(parties.phone, term))
     if (search) conditions.push(search)
   }
+  return conditions
+}
 
-  const rows = await db
+/**
+ * ماندهٔ هر طرف‌حساب (بدهکار منهای بستانکار) با JOIN و تجمیع محاسبه می‌شود، نه با زیرکوئریِ دست‌نویس.
+ * دلیل: دراپل در کوئری تک‌جدولی ستون‌ها را بدون نام جدول رندر می‌کند؛ در زیرکوئریِ correlated
+ * `` `orgId` = `orgId` `` به جدول داخلی (journal_lines) گره می‌خورد و مانده همیشه صفر می‌شد.
+ */
+function partiesQuery(orgId: string, filters: { kind?: PartyKind; q?: string; onlyActive?: boolean }) {
+  return db
     .select({
       party: parties,
-      net: sql<string>`(select coalesce(sum(jl.debit - jl.credit), 0) from journal_lines jl where jl.orgId = ${parties.orgId} and jl.partyId = ${parties.id})`,
+      net: sql<string>`coalesce(sum(${journalLines.debit} - ${journalLines.credit}), 0)`,
     })
     .from(parties)
-    .where(and(...conditions))
+    .leftJoin(journalLines, and(eq(journalLines.partyId, parties.id), eq(journalLines.orgId, parties.orgId)))
+    .where(and(...partyConditions(orgId, filters)))
+    .groupBy(parties.id)
     .orderBy(asc(parties.name))
-    .limit(500)
-
-  return rows.map((r) => ({ ...r.party, net: Number(r.net) }))
 }
 
 export async function getParty(orgId: string, partyId: string): Promise<Party | null> {
@@ -181,6 +237,7 @@ export type PartyStatement = {
 /**
  * صورتحساب طرف‌حساب: ماندهٔ ابتدای دوره + گردش بدهکار/بستانکار + ماندهٔ جاری.
  * علامت خالص = بدهکار منهای بستانکار (مشتری: مثبت = بدهکار به ما).
+ * ماندهٔ ابتدا در SQL محاسبه می‌شود و فقط خطوط بازه خوانده می‌شوند.
  */
 export async function getPartyStatement(
   orgId: string,
@@ -190,6 +247,19 @@ export async function getPartyStatement(
   const party = await getParty(orgId, partyId)
   if (!party) return null
 
+  const scope = [eq(journalLines.orgId, orgId), eq(journalLines.partyId, partyId)]
+  const openingRows = range.from
+    ? await db
+        .select({ opening: sql<string>`coalesce(sum(${journalLines.debit} - ${journalLines.credit}), 0)` })
+        .from(journalLines)
+        .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
+        .where(and(...scope, sql`${journalEntries.date} < ${range.from}`))
+    : []
+  const opening = Number(openingRows[0]?.opening ?? 0)
+
+  const periodConditions = [...scope]
+  if (range.from) periodConditions.push(sql`${journalEntries.date} >= ${range.from}`)
+  if (range.to) periodConditions.push(sql`${journalEntries.date} <= ${range.to}`)
   const allLines = await db
     .select({
       entryId: journalLines.entryId,
@@ -203,21 +273,15 @@ export async function getPartyStatement(
     })
     .from(journalLines)
     .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
-    .where(and(eq(journalLines.orgId, orgId), eq(journalLines.partyId, partyId)))
+    .where(and(...periodConditions))
     .orderBy(asc(journalEntries.date), asc(journalEntries.number), asc(journalLines.id))
 
-  let opening = 0
   const lines: StatementLine[] = []
   let running = 0
   let totalDebit = 0
   let totalCredit = 0
 
   for (const l of allLines) {
-    if (range.from && l.date < range.from) {
-      opening += l.debit - l.credit
-      continue
-    }
-    if (range.to && l.date > range.to) continue
     const net = l.debit - l.credit
     running += net
     totalDebit += l.debit
@@ -274,6 +338,7 @@ export async function partyTurnover(orgId: string, from: string, to: string) {
 /* ────────────────────────── کالاها ────────────────────────── */
 
 export async function createProduct(ctx: SessionContext, rawInput: unknown): Promise<{ id: string }> {
+  assertPermission(ctx, 'products.manage')
   const input = parseInput(productInputSchema, rawInput) as ProductInput
   return db.transaction(async (tx) => {
     const id = crypto.randomUUID()
@@ -298,6 +363,7 @@ export async function createProduct(ctx: SessionContext, rawInput: unknown): Pro
 }
 
 export async function updateProduct(ctx: SessionContext, productId: string, rawInput: unknown): Promise<void> {
+  assertPermission(ctx, 'products.manage')
   const input = parseInput(productInputSchema, rawInput) as ProductInput
   await db.transaction(async (tx) => {
     const rows = await tx
@@ -330,5 +396,9 @@ export async function updateProduct(ctx: SessionContext, productId: string, rawI
 export async function listProducts(orgId: string, onlyActive = false): Promise<Product[]> {
   const conditions = [eq(products.orgId, orgId)]
   if (onlyActive) conditions.push(eq(products.isActive, true))
-  return db.select().from(products).where(and(...conditions)).orderBy(asc(products.name))
+  return db
+    .select()
+    .from(products)
+    .where(and(...conditions))
+    .orderBy(asc(products.name))
 }

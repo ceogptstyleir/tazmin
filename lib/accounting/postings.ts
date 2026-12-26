@@ -29,7 +29,10 @@ export type ResolvedLine = {
 }
 
 export class UnbalancedPostingError extends Error {
-  constructor(public readonly debit: number, public readonly credit: number) {
+  constructor(
+    public readonly debit: number,
+    public readonly credit: number,
+  ) {
     super(`Unbalanced posting: debit=${debit} credit=${credit}`)
     this.name = 'UnbalancedPostingError'
   }
@@ -53,11 +56,21 @@ export function assertBalanced(lines: readonly { debit?: number; credit?: number
   if (debit === 0) throw new Error('Posting has no lines')
 }
 
-function dr(account: { accountKey?: SystemAccountKey; accountId?: string }, amount: number, partyId?: string | null, memo?: string): PostingLine {
+function dr(
+  account: { accountKey?: SystemAccountKey; accountId?: string },
+  amount: number,
+  partyId?: string | null,
+  memo?: string,
+): PostingLine {
   return { ...account, debit: amount, partyId: partyId ?? null, memo }
 }
 
-function cr(account: { accountKey?: SystemAccountKey; accountId?: string }, amount: number, partyId?: string | null, memo?: string): PostingLine {
+function cr(
+  account: { accountKey?: SystemAccountKey; accountId?: string },
+  amount: number,
+  partyId?: string | null,
+  memo?: string,
+): PostingLine {
   return { ...account, credit: amount, partyId: partyId ?? null, memo }
 }
 
@@ -167,6 +180,8 @@ export type CommissionSalePostingInput = {
   netTotal: number
   expenses: readonly ExpenseInput[]
   partners: readonly { partnerId: string; shareAmount: number }[]
+  /** حساب صندوق فروش نقدی؛ اگر داده شود رسید نقد مشتری در همان سند ثبت می‌شود */
+  cashAccountId?: string | null
 }
 
 export function commissionSalePosting(input: CommissionSalePostingInput): PostingLine[] {
@@ -212,8 +227,21 @@ export function commissionSalePosting(input: CommissionSalePostingInput): Postin
   }
 
   lines.push(...partnerLines(input.partners))
+  lines.push(...cashSaleLines(input.netTotal, input.customerId, input.cashAccountId))
   assertBalanced(lines)
   return lines
+}
+
+/**
+ * فروش نقدی: مشتری همان لحظه مبلغ را نقدی می‌پردازد — صندوق بدهکار، حساب مشتری بستانکار.
+ * بدون این خطوط، فروش «نقد» مشتری را بدهکار نشان می‌داد تا تسویهٔ جداگانه ثبت شود.
+ */
+function cashSaleLines(netTotal: number, customerId: string, cashAccountId: string | null | undefined): PostingLine[] {
+  if (!cashAccountId || netTotal <= 0) return []
+  return [
+    dr(acc(cashAccountId), netTotal, null, 'دریافت نقدی فروش'),
+    cr(key('receivable'), netTotal, customerId, 'دریافت نقدی فروش'),
+  ]
 }
 
 /* ────────────────────────── فروش عادی / سردخانه ────────────────────────── */
@@ -228,6 +256,8 @@ export type TradeSalePostingInput = {
   cogs: number
   fromStorage: boolean
   partners: readonly { partnerId: string; shareAmount: number }[]
+  /** حساب صندوق فروش نقدی؛ اگر داده شود رسید نقد مشتری در همان سند ثبت می‌شود */
+  cashAccountId?: string | null
 }
 
 export function tradeSalePosting(input: TradeSalePostingInput): PostingLine[] {
@@ -250,6 +280,7 @@ export function tradeSalePosting(input: TradeSalePostingInput): PostingLine[] {
     )
   }
   lines.push(...partnerLines(input.partners))
+  lines.push(...cashSaleLines(input.netTotal, input.customerId, input.cashAccountId))
   assertBalanced(lines)
   return lines
 }
@@ -313,31 +344,23 @@ export function settlementPosting(input: SettlementPostingInput): PostingLine[] 
     const lines: PostingLine[] = []
     if (input.cashAmount > 0) lines.push(dr(acc(input.cashAccountId), input.cashAmount, null, 'دریافت نقد'))
     if (input.chequeAmount > 0) lines.push(dr(key('cheques_in_hand'), input.chequeAmount, null, 'چک دریافتی'))
-    if (input.transferAmount > 0)
-      lines.push(dr(acc(input.bankAccountId!), input.transferAmount, null, 'واریز به بانک'))
+    if (input.transferAmount > 0) lines.push(dr(acc(input.bankAccountId!), input.transferAmount, null, 'واریز به بانک'))
     lines.push(cr(key(input.partyAccountKey ?? 'receivable'), total, input.partyId, 'دریافت از مشتری'))
     assertBalanced(lines)
     return lines
   }
 
-  const lines: PostingLine[] = [
-    dr(key(input.partyAccountKey ?? 'payable'), total, input.partyId, 'پرداخت به طرف‌حساب'),
-  ]
+  const lines: PostingLine[] = [dr(key(input.partyAccountKey ?? 'payable'), total, input.partyId, 'پرداخت به طرف‌حساب')]
   if (input.cashAmount > 0) lines.push(cr(acc(input.cashAccountId), input.cashAmount, null, 'پرداخت نقد'))
   if (input.chequeAmount > 0) lines.push(cr(key('cheques_payable'), input.chequeAmount, null, 'چک صادره'))
-  if (input.transferAmount > 0)
-    lines.push(cr(acc(input.bankAccountId!), input.transferAmount, null, 'پرداخت از بانک'))
+  if (input.transferAmount > 0) lines.push(cr(acc(input.bankAccountId!), input.transferAmount, null, 'پرداخت از بانک'))
   assertBalanced(lines)
   return lines
 }
 
 /* ────────────────────────── انتقال وجه ────────────────────────── */
 
-export function transferPosting(input: {
-  fromAccountId: string
-  toAccountId: string
-  amount: number
-}): PostingLine[] {
+export function transferPosting(input: { fromAccountId: string; toAccountId: string; amount: number }): PostingLine[] {
   if (input.fromAccountId === input.toAccountId) throw new Error('Source and destination must differ')
   if (input.amount <= 0) throw new Error('Transfer amount must be positive')
   const lines = [
@@ -369,11 +392,17 @@ export function chequeEventPosting(input: {
     } else if (from === 'in_hand' && to === 'cashed') {
       lines = [dr(bank, amount, null, 'نقد کردن چک'), cr(key('cheques_in_hand'), amount, null, memo)]
     } else if (from === 'in_hand' && (to === 'returned' || to === 'bounced')) {
-      lines = [dr(key('receivable'), amount, partyId, 'برگشت چک به مشتری'), cr(key('cheques_in_hand'), amount, null, memo)]
+      lines = [
+        dr(key('receivable'), amount, partyId, 'برگشت چک به مشتری'),
+        cr(key('cheques_in_hand'), amount, null, memo),
+      ]
     } else if (from === 'deposited' && to === 'cleared') {
       lines = [dr(bank, amount, null, 'وصول چک'), cr(key('cheques_in_collection'), amount, null, memo)]
     } else if (from === 'deposited' && to === 'bounced') {
-      lines = [dr(key('receivable'), amount, partyId, 'چک برگشتی'), cr(key('cheques_in_collection'), amount, null, memo)]
+      lines = [
+        dr(key('receivable'), amount, partyId, 'چک برگشتی'),
+        cr(key('cheques_in_collection'), amount, null, memo),
+      ]
     } else {
       throw new Error(`Invalid received cheque transition: ${from} -> ${to}`)
     }
@@ -431,7 +460,10 @@ export function cashEntryPosting(input: {
       lines = [dr(money, input.amount, null, input.title), cr(key('income_bank'), input.amount, null, input.title)]
       break
     case 'salary':
-      lines = [dr(key('expense_salary'), input.amount, input.partyId ?? null, input.title), cr(money, input.amount, null, input.title)]
+      lines = [
+        dr(key('expense_salary'), input.amount, input.partyId ?? null, input.title),
+        cr(money, input.amount, null, input.title),
+      ]
       break
     case 'general_expense':
       lines = [dr(key('expense_general'), input.amount, null, input.title), cr(money, input.amount, null, input.title)]

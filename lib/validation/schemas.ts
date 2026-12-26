@@ -1,6 +1,7 @@
 /**
  * طرح‌های اعتبارسنجی ورودی (Zod) — مرز امن بین کلاینت و سرور.
  * هر Server Action پیش از هر کاری ورودی را با این طرح‌ها می‌سنجد.
+ * شیءهای ناشناخته به‌صورت پیش‌فرض حذف می‌شوند (strip)، پس orgId/role از بدنهٔ درخواست عبور نمی‌کند.
  */
 import { z } from 'zod'
 import { isValidISODate } from '@/lib/dates'
@@ -9,11 +10,11 @@ import {
   accountTypes,
   cashEntryKinds,
   chequeStatuses,
+  invitableRoles,
   partyKinds,
   paymentMethods,
   productUnits,
   purchaseKinds,
-  roles,
   roundingModes,
   saleKinds,
   saleModes,
@@ -30,6 +31,12 @@ export const positiveAmountSchema = amountSchema.refine((v) => v > 0, 'مبلغ 
 export const weightSchema = z.number().int().min(0).max(MAX_WEIGHT_G)
 export const bpsSchema = z.number().int().min(0).max(10_000)
 const text = (max: number) => z.string().trim().max(max)
+
+/** توکن خام لینک دعوت/اشتراک (base64url) */
+const TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/
+
+/** شمارهٔ صفحه در پارامترهای آدرس (۱-محور) */
+export const pageParamSchema = z.coerce.number().int().min(1).max(100_000).catch(1)
 
 /* ────────────────────────── طرف‌حساب و کالا ────────────────────────── */
 
@@ -61,6 +68,10 @@ export const chequeInputSchema = z.object({
   dueDate: isoDateSchema,
 })
 export type ChequeInput = z.infer<typeof chequeInputSchema>
+
+/** یک ردیف از دسته‌چک: مشخصات چک + مبلغ */
+export const chequeRowSchema = chequeInputSchema.extend({ amount: positiveAmountSchema })
+export type ChequeRowInput = z.infer<typeof chequeRowSchema>
 
 export const expenseSchema = z
   .object({
@@ -103,7 +114,11 @@ export const saleItemSchema = z
       if (item.tareWeightG > item.grossWeightG) {
         ctx.addIssue({ code: 'custom', message: 'وزن ظرف نمی‌تواند از وزن با ظرف بیشتر باشد', path: ['tareWeightG'] })
       } else if (item.netWeightG !== item.grossWeightG - item.tareWeightG) {
-        ctx.addIssue({ code: 'custom', message: 'وزن خالص باید برابر وزن با ظرف منهای وزن ظرف باشد', path: ['netWeightG'] })
+        ctx.addIssue({
+          code: 'custom',
+          message: 'وزن خالص باید برابر وزن با ظرف منهای وزن ظرف باشد',
+          path: ['netWeightG'],
+        })
       }
     }
   })
@@ -121,7 +136,11 @@ export const purchaseItemSchema = z
   })
   .superRefine((item, ctx) => {
     if (item.grossWeightG > 0 && item.netWeightG !== item.grossWeightG - item.tareWeightG) {
-      ctx.addIssue({ code: 'custom', message: 'وزن خالص باید برابر وزن با ظرف منهای وزن ظرف باشد', path: ['netWeightG'] })
+      ctx.addIssue({
+        code: 'custom',
+        message: 'وزن خالص باید برابر وزن با ظرف منهای وزن ظرف باشد',
+        path: ['netWeightG'],
+      })
     }
   })
 export type PurchaseItemInput = z.infer<typeof purchaseItemSchema>
@@ -149,7 +168,7 @@ export const tradeSaleSchema = z.object({
   ...baseSale,
   kind: z.literal('trade'),
   items: z.array(saleItemSchema).min(1, 'حداقل یک ردیف بار لازم است').max(200),
-  /** بهای تمام‌شدهٔ کل بار فروش‌رفته (اختیاری — برای محاسبهٔ سود) */
+  /** بهای تمام‌شدهٔ کل بار فروش‌رفته (اختیاری — فقط با مجوز costs.manage پذیرفته می‌شود) */
   costTotal: amountSchema.default(0),
 })
 
@@ -160,11 +179,7 @@ export const storageSaleSchema = z.object({
   items: z.array(saleItemSchema).min(1, 'حداقل یک ردیف بار لازم است').max(200),
 })
 
-export const createSaleSchema = z.discriminatedUnion('kind', [
-  commissionSaleSchema,
-  tradeSaleSchema,
-  storageSaleSchema,
-])
+export const createSaleSchema = z.discriminatedUnion('kind', [commissionSaleSchema, tradeSaleSchema, storageSaleSchema])
 export type CreateSaleInput = z.infer<typeof createSaleSchema>
 
 /* ────────────────────────── خرید ────────────────────────── */
@@ -207,13 +222,23 @@ export const createSettlementSchema = z
     transferAmount: amountSchema.default(0),
     /** حساب بانکی برای انتقال/کارتخوان */
     accountId: idSchema.nullable().optional(),
+    /** یک چک (روش پیشین) — وقتی «cheques» داده شود نادیده گرفته می‌شود */
     cheque: chequeInputSchema.nullable().optional(),
+    /** دسته‌چک: تا ۱۲ چک که جمعشان باید برابر chequeAmount باشد */
+    cheques: z.array(chequeRowSchema).max(12).optional(),
     description: text(500).optional().default(''),
   })
   .superRefine((val, ctx) => {
     const total = val.cashAmount + val.chequeAmount + val.transferAmount
-    if (total <= 0) ctx.addIssue({ code: 'custom', message: 'مبلغ دریافت/پرداخت باید بزرگ‌تر از صفر باشد', path: ['cashAmount'] })
-    if (val.chequeAmount > 0 && !val.cheque) {
+    if (total <= 0)
+      ctx.addIssue({ code: 'custom', message: 'مبلغ دریافت/پرداخت باید بزرگ‌تر از صفر باشد', path: ['cashAmount'] })
+    const rows = val.cheques ?? []
+    if (rows.length > 0) {
+      const sum = rows.reduce((s, c) => s + c.amount, 0)
+      if (sum !== val.chequeAmount) {
+        ctx.addIssue({ code: 'custom', message: 'جمع مبالغ چک‌ها باید با مبلغ چک برابر باشد', path: ['cheques'] })
+      }
+    } else if (val.chequeAmount > 0 && !val.cheque) {
       ctx.addIssue({ code: 'custom', message: 'اطلاعات چک الزامی است', path: ['cheque'] })
     }
     if (val.transferAmount > 0 && !val.accountId) {
@@ -264,6 +289,10 @@ export const chequeActionSchema = z.object({
   note: text(255).optional().default(''),
 })
 
+/** دلیل ابطال — برای همهٔ اسناد یکسان */
+export const voidReasonSchema = z.string().trim().min(3, 'دلیل ابطال را بنویسید (حداقل ۳ کاراکتر)').max(255)
+export const voidIdSchema = z.object({ id: idSchema, reason: voidReasonSchema })
+
 /* ────────────────────────── مجموعه، کاربران، حساب‌ها ────────────────────────── */
 
 const emailSchema = z
@@ -273,16 +302,53 @@ const emailSchema = z
   .max(255)
   .regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, 'ایمیل نامعتبر است')
 
-export const registerOrgSchema = z.object({
-  name: z.string().trim().min(2, 'نام و نام خانوادگی الزامی است').max(255),
+/** سیاست رمز عبور: حداقل ۱۰ کاراکتر و شامل حرف و عدد */
+export const passwordSchema = z
+  .string()
+  .min(10, 'رمز عبور حداقل ۱۰ کاراکتر است')
+  .max(128)
+  .refine((v) => /[A-Za-z]/.test(v) && /\d/.test(v), 'رمز عبور باید شامل حرف و عدد باشد')
+
+export const registerOrgSchema = z
+  .object({
+    name: z.string().trim().min(2, 'نام و نام خانوادگی الزامی است').max(255),
+    email: emailSchema,
+    password: passwordSchema,
+    /**
+     * نام مجموعه — با لینک دعوت لازم نیست. فرمِ حالت دعوت این فیلد را ندارد و فرم‌ها ممکن است
+     * فیلد خالی را به‌صورت رشتهٔ خالی بفرستند؛ رشتهٔ خالی مثل «واردنشده» رفتار می‌کند.
+     */
+    orgName: z
+      .string()
+      .trim()
+      .min(2, 'نام مجموعه الزامی است')
+      .max(255)
+      .optional()
+      .or(z.literal('').transform(() => undefined)),
+    invite: z.string().regex(TOKEN_RE, 'لینک دعوت نامعتبر است').optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (!val.invite && !val.orgName) {
+      ctx.addIssue({ code: 'custom', message: 'نام مجموعه الزامی است', path: ['orgName'] })
+    }
+  })
+
+export const loginSchema = z.object({
   email: emailSchema,
-  password: z
-    .string()
-    .min(10, 'رمز عبور حداقل ۱۰ کاراکتر است')
-    .max(128)
-    .refine((v) => /[A-Za-z]/.test(v) && /\d/.test(v), 'رمز عبور باید شامل حرف و عدد باشد'),
-  orgName: z.string().trim().min(2, 'نام مجموعه الزامی است').max(255),
+  password: z.string().min(1, 'رمز عبور را وارد کنید').max(128),
 })
+
+export const changePasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1, 'رمز فعلی را وارد کنید').max(128),
+    newPassword: passwordSchema,
+  })
+  .refine((val) => val.currentPassword !== val.newPassword, {
+    message: 'رمز جدید باید با رمز فعلی متفاوت باشد',
+    path: ['newPassword'],
+  })
+
+export const acceptInviteSchema = z.object({ token: z.string().regex(TOKEN_RE, 'لینک دعوت نامعتبر است') })
 
 export const orgSettingsSchema = z.object({
   name: z.string().trim().min(2, 'نام مجموعه الزامی است').max(255),
@@ -292,20 +358,41 @@ export const orgSettingsSchema = z.object({
   printFooter: text(255).optional().default(''),
 })
 
-export const createMemberSchema = z.object({
+/** قفل دورهٔ مالی: null = برداشتن قفل */
+export const periodLockSchema = z.object({ closedBefore: isoDateSchema.nullable() })
+
+export const inviteMemberSchema = z.object({
   email: emailSchema,
-  role: z.enum(roles),
+  role: z.enum(invitableRoles, 'نقش نامعتبر است'),
 })
 
 export const updateMemberSchema = z.object({
   membershipId: idSchema,
-  role: z.enum(roles),
+  role: z.enum(invitableRoles, 'نقش نامعتبر است'),
   isActive: z.boolean(),
 })
+
+export const transferOwnershipSchema = z.object({ membershipId: idSchema })
 
 export const createMoneyAccountSchema = z.object({
   name: z.string().trim().min(2, 'نام حساب الزامی است').max(128),
   subtype: z.enum(['cash', 'bank']),
+})
+
+export const switchOrgSchema = z.object({ orgId: idSchema })
+
+/** ساخت مجموعهٔ جدید توسط کاربر واردشده (بدون ثبت‌نام مجدد) */
+export const newOrgSchema = z.object({
+  orgName: z.string().trim().min(2, 'نام مجموعه الزامی است').max(255),
+})
+
+/** شناسهٔ نشست (ردیف دیتابیس؛ رشتهٔ تصادفی Better Auth، نه UUID) — توکن هرگز از کلاینت پذیرفته نمی‌شود */
+export const revokeSessionSchema = z.object({
+  sessionId: z
+    .string()
+    .min(16)
+    .max(64)
+    .regex(/^[A-Za-z0-9]+$/, 'شناسهٔ نشست نامعتبر است'),
 })
 
 export const listFilterSchema = z.object({
@@ -314,4 +401,4 @@ export const listFilterSchema = z.object({
   q: text(100).optional(),
 })
 
-export { accountTypes, saleKinds }
+export { accountTypes, saleKinds, TOKEN_RE }

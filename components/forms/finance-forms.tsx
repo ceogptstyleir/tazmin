@@ -1,7 +1,7 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { useMemo, useState, useTransition } from 'react'
+import { useState, useTransition } from 'react'
 import {
   changeChequeStatusAction,
   createCashEntryAction,
@@ -10,13 +10,12 @@ import {
   createTransferAction,
   payInstallmentAction,
 } from '@/app/actions/finance'
-import { shareSaleAction, voidSaleAction } from '@/app/actions/sales'
-import { voidPurchaseAction } from '@/app/actions/purchases'
+import { revokeShareSaleAction, shareSaleAction } from '@/app/actions/sales'
+import type { ActionResult } from '@/lib/action-result'
 import { ErrorBox, SuccessBox } from '@/components/ui'
 import {
   cashEntryKindLabels,
   cashEntryKinds,
-  chequeDirectionLabels,
   chequeStatusLabels,
   chequeTransitions,
   type CashEntryKind,
@@ -28,6 +27,9 @@ import { formatRial, parseIntegerInput } from '@/lib/money'
 
 export type AccountOption = { id: string; name: string; subtype: 'cash' | 'bank' }
 export type PartyOption = { id: string; name: string; kind: string }
+
+/** امضای مشترک همهٔ اکشن‌های ابطال/برگرداندن (سند معکوس) */
+export type VoidAction = (id: string, reason: string) => Promise<ActionResult<undefined>>
 
 function AmountInput({
   label,
@@ -66,26 +68,64 @@ function ChequeFields({
     <div className="grid gap-3 rounded-xl bg-[var(--muted)] p-3 sm:grid-cols-2">
       <label className="block">
         <span className="field-label">شماره چک</span>
-        <input value={value.chequeNo} onChange={(e) => onChange({ ...value, chequeNo: e.target.value })} className="field-input" dir="ltr" />
+        <input
+          value={value.chequeNo}
+          onChange={(e) => onChange({ ...value, chequeNo: e.target.value })}
+          className="field-input"
+          dir="ltr"
+        />
       </label>
       <label className="block">
         <span className="field-label">بانک</span>
-        <input value={value.bankName} onChange={(e) => onChange({ ...value, bankName: e.target.value })} className="field-input" placeholder="مثلاً: بانک ملی" />
+        <input
+          value={value.bankName}
+          onChange={(e) => onChange({ ...value, bankName: e.target.value })}
+          className="field-input"
+          placeholder="مثلاً: بانک ملی"
+        />
       </label>
       <label className="block">
         <span className="field-label">شماره حساب / شناسه (اختیاری)</span>
-        <input value={value.bankAccount} onChange={(e) => onChange({ ...value, bankAccount: e.target.value })} className="field-input" dir="ltr" />
+        <input
+          value={value.bankAccount}
+          onChange={(e) => onChange({ ...value, bankAccount: e.target.value })}
+          className="field-input"
+          dir="ltr"
+        />
       </label>
       <label className="block">
         <span className="field-label">تاریخ سررسید</span>
-        <input type="date" value={value.dueDate} onChange={(e) => onChange({ ...value, dueDate: e.target.value })} className="field-input" dir="ltr" />
+        <input
+          type="date"
+          value={value.dueDate}
+          onChange={(e) => onChange({ ...value, dueDate: e.target.value })}
+          className="field-input"
+          dir="ltr"
+        />
       </label>
     </div>
   )
 }
 
+type ChequeRowUI = {
+  key: number
+  chequeNo: string
+  bankName: string
+  bankAccount: string
+  dueDate: string
+  amount: string
+}
+
+function emptyChequeRow(key: number): ChequeRowUI {
+  return { key, chequeNo: '', bankName: '', bankAccount: '', dueDate: addDaysISO(todayISO(), 30), amount: '' }
+}
+
 /* ────────────────────────── دریافت / پرداخت ────────────────────────── */
 
+/**
+ * دریافت/پرداخت برای هر نوع طرف‌حساب (مشتری، فروشنده، شریک، کارمند، متفرقه).
+ * دسته‌چک: چند چک با مبالغ جدا که جمعشان مبلغ چک سند می‌شود.
+ */
 export function SettlementForm({
   parties,
   accounts,
@@ -106,35 +146,34 @@ export function SettlementForm({
   const [partyId, setPartyId] = useState(initialPartyId)
   const [date, setDate] = useState(todayISO())
   const [cash, setCash] = useState('')
-  const [chequeAmount, setChequeAmount] = useState('')
   const [transfer, setTransfer] = useState('')
   const [accountId, setAccountId] = useState(accounts.find((a) => a.subtype === 'bank')?.id ?? '')
   const [description, setDescription] = useState('')
-  const [cheque, setCheque] = useState({ chequeNo: '', bankName: '', bankAccount: '', dueDate: addDaysISO(todayISO(), 30) })
+  const [chequeRows, setChequeRows] = useState<ChequeRowUI[]>([])
 
   const bankAccounts = accounts.filter((a) => a.subtype === 'bank')
-  const eligibleParties = useMemo(
-    () =>
-      parties.filter((p) =>
-        kind === 'receipt' ? p.kind === 'customer' || p.kind === 'partner' : p.kind !== 'customer',
-      ),
-    [parties, kind],
-  )
+  const chequeValue = chequeRows.reduce((sum, row) => sum + (parseIntegerInput(row.amount) ?? 0), 0)
 
-  const chequeValue = parseIntegerInput(chequeAmount) ?? 0
+  function updateCheque(key: number, patch: Partial<ChequeRowUI>) {
+    setChequeRows((rows) => rows.map((row) => (row.key === key ? { ...row, ...patch } : row)))
+  }
 
   function submit(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
     setSuccess(null)
     const cashAmount = cash.trim() === '' ? 0 : parseIntegerInput(cash)
-    const chequeVal = chequeAmount.trim() === '' ? 0 : parseIntegerInput(chequeAmount)
     const transferVal = transfer.trim() === '' ? 0 : parseIntegerInput(transfer)
-    if (cashAmount === null || chequeVal === null || transferVal === null) {
+    const rowAmounts = chequeRows.map((row) => parseIntegerInput(row.amount))
+    if (cashAmount === null || transferVal === null || rowAmounts.some((v) => v === null)) {
       return setError('مبالغ باید عدد صحیح (ریال) باشند.')
     }
     if (!partyId) return setError('طرف‌حساب را انتخاب کنید.')
-    if (cashAmount + chequeVal + transferVal <= 0) return setError('حداقل یک مبلغ را وارد کنید.')
+    if (chequeRows.some((row, i) => (rowAmounts[i] ?? 0) <= 0)) return setError('مبلغ هر چک باید بزرگ‌تر از صفر باشد.')
+    if (chequeRows.some((row) => !row.chequeNo.trim() || !row.bankName.trim())) {
+      return setError('شماره و بانک هر چک را وارد کنید.')
+    }
+    if (cashAmount + chequeValue + transferVal <= 0) return setError('حداقل یک مبلغ را وارد کنید.')
 
     startTransition(async () => {
       const result = await createSettlementAction({
@@ -142,19 +181,27 @@ export function SettlementForm({
         partyId,
         date,
         cashAmount,
-        chequeAmount: chequeVal,
+        chequeAmount: chequeValue,
         transferAmount: transferVal,
         accountId: transferVal > 0 ? accountId : null,
-        cheque: chequeVal > 0 ? cheque : null,
+        cheques:
+          chequeRows.length > 0
+            ? chequeRows.map((row, i) => ({
+                chequeNo: row.chequeNo.trim(),
+                bankName: row.bankName.trim(),
+                bankAccount: '',
+                dueDate: row.dueDate || date,
+                amount: rowAmounts[i] ?? 0,
+              }))
+            : undefined,
         description,
       })
       if (!result.ok) return setError(result.error)
       setSuccess(`${kind === 'receipt' ? 'دریافت' : 'پرداخت'} شماره ${result.data.number} ثبت شد.`)
       setCash('')
-      setChequeAmount('')
       setTransfer('')
       setDescription('')
-      setCheque({ chequeNo: '', bankName: '', bankAccount: '', dueDate: addDaysISO(todayISO(), 30) })
+      setChequeRows([])
       router.refresh()
     })
   }
@@ -169,13 +216,10 @@ export function SettlementForm({
           <button
             key={k}
             type="button"
-            onClick={() => {
-              setKind(k)
-              setPartyId('')
-            }}
+            onClick={() => setKind(k)}
             className={`h-10 rounded-lg text-sm font-bold transition ${kind === k ? 'bg-white text-[var(--primary)] shadow-sm' : 'text-[var(--muted-foreground)]'}`}
           >
-            {k === 'receipt' ? 'دریافت از مشتری' : 'پرداخت به طرف‌حساب'}
+            {k === 'receipt' ? 'دریافت' : 'پرداخت'}
           </button>
         ))}
       </div>
@@ -185,7 +229,7 @@ export function SettlementForm({
           <span className="field-label">طرف‌حساب</span>
           <select value={partyId} onChange={(e) => setPartyId(e.target.value)} required className="field-input">
             <option value="">انتخاب کنید…</option>
-            {eligibleParties.map((p) => (
+            {parties.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
               </option>
@@ -197,7 +241,6 @@ export function SettlementForm({
           <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="field-input" dir="ltr" />
         </label>
         <AmountInput label="مبلغ نقد (ریال)" value={cash} onChange={setCash} />
-        <AmountInput label="مبلغ چک (ریال)" value={chequeAmount} onChange={setChequeAmount} />
         <AmountInput label="کارت به کارت / ساتنا / پایا (ریال)" value={transfer} onChange={setTransfer} />
         {parseIntegerInput(transfer) ? (
           <label className="block">
@@ -214,11 +257,50 @@ export function SettlementForm({
         ) : null}
       </div>
 
-      {chequeValue > 0 ? <ChequeFields value={cheque} onChange={setCheque} /> : null}
+      {/* دسته‌چک */}
+      <div className="space-y-3 rounded-xl border border-[var(--border)] p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-bold">
+            چک / دسته‌چک {chequeRows.length > 0 ? `— جمع ${formatRial(chequeValue, { unit: false })} ریال` : ''}
+          </span>
+          {chequeRows.length < 12 ? (
+            <button
+              type="button"
+              onClick={() => setChequeRows((rows) => [...rows, emptyChequeRow(Date.now() + rows.length)])}
+              className="btn-ghost h-8 px-2 text-[11px]"
+            >
+              ＋ افزودن چک
+            </button>
+          ) : null}
+        </div>
+        {chequeRows.map((row) => (
+          <div key={row.key} className="space-y-2 rounded-xl bg-[var(--muted)] p-3">
+            {/* سررسید داخل ChequeFields است؛ فیلد جداگانهٔ تاریخ تکراری است */}
+            <AmountInput
+              label="مبلغ این چک (ریال)"
+              value={row.amount}
+              onChange={(v) => updateCheque(row.key, { amount: v })}
+            />
+            <ChequeFields value={row} onChange={(v) => updateCheque(row.key, v)} />
+            <button
+              type="button"
+              onClick={() => setChequeRows((rows) => rows.filter((r) => r.key !== row.key))}
+              className="text-[11px] text-[var(--destructive)]"
+            >
+              حذف این چک
+            </button>
+          </div>
+        ))}
+      </div>
 
       <label className="block">
         <span className="field-label">شرح (اختیاری)</span>
-        <input value={description} onChange={(e) => setDescription(e.target.value)} className="field-input" placeholder="مثلاً: تسویهٔ صافی شماره ۱۲" />
+        <input
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          className="field-input"
+          placeholder="مثلاً: تسویهٔ صافی شماره ۱۲"
+        />
       </label>
 
       <button type="submit" disabled={pending} className="btn-primary w-full">
@@ -291,7 +373,12 @@ export function TransferForm({ accounts }: { accounts: AccountOption[] }) {
       </div>
       <label className="block">
         <span className="field-label">شرح</span>
-        <input value={description} onChange={(e) => setDescription(e.target.value)} className="field-input" placeholder="مثلاً: واریز صندوق به بانک" />
+        <input
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          className="field-input"
+          placeholder="مثلاً: واریز صندوق به بانک"
+        />
       </label>
       <button type="submit" disabled={pending} className="btn-primary w-full sm:w-auto">
         {pending ? 'در حال ثبت…' : 'ثبت انتقال'}
@@ -346,7 +433,13 @@ export function CashEntryForm({ accounts }: { accounts: AccountOption[] }) {
         </label>
         <label className="block">
           <span className="field-label">عنوان</span>
-          <input value={title} onChange={(e) => setTitle(e.target.value)} required className="field-input" placeholder="مثلاً: حقوق آذر ماه" />
+          <input
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            required
+            className="field-input"
+            placeholder="مثلاً: حقوق آذر ماه"
+          />
         </label>
         <AmountInput label="مبلغ (ریال)" value={amount} onChange={setAmount} />
         <label className="block">
@@ -429,17 +522,35 @@ export function LoanForm({ accounts }: { accounts: AccountOption[] }) {
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block">
           <span className="field-label">عنوان</span>
-          <input value={title} onChange={(e) => setTitle(e.target.value)} required className="field-input" placeholder="مثلاً: وام سرمایه در گردش" />
+          <input
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            required
+            className="field-input"
+            placeholder="مثلاً: وام سرمایه در گردش"
+          />
         </label>
         <label className="block">
           <span className="field-label">بانک / وام‌دهنده</span>
-          <input value={lender} onChange={(e) => setLender(e.target.value)} required className="field-input" placeholder="مثلاً: بانک ملت" />
+          <input
+            value={lender}
+            onChange={(e) => setLender(e.target.value)}
+            required
+            className="field-input"
+            placeholder="مثلاً: بانک ملت"
+          />
         </label>
         <AmountInput label="مبلغ اصل تسهیلات (ریال)" value={principal} onChange={setPrincipal} />
         <AmountInput label="جمع سود (ریال)" value={interestTotal} onChange={setInterestTotal} />
         <label className="block">
           <span className="field-label">تعداد اقساط</span>
-          <input value={installmentCount} onChange={(e) => setInstallmentCount(e.target.value)} className="field-input" dir="ltr" inputMode="numeric" />
+          <input
+            value={installmentCount}
+            onChange={(e) => setInstallmentCount(e.target.value)}
+            className="field-input"
+            dir="ltr"
+            inputMode="numeric"
+          />
         </label>
         <label className="block">
           <span className="field-label">حساب بانکی واریز</span>
@@ -457,7 +568,13 @@ export function LoanForm({ accounts }: { accounts: AccountOption[] }) {
         </label>
         <label className="block">
           <span className="field-label">سررسید اولین قسط</span>
-          <input type="date" value={firstDueDate} onChange={(e) => setFirstDueDate(e.target.value)} className="field-input" dir="ltr" />
+          <input
+            type="date"
+            value={firstDueDate}
+            onChange={(e) => setFirstDueDate(e.target.value)}
+            className="field-input"
+            dir="ltr"
+          />
         </label>
       </div>
       <button type="submit" disabled={pending} className="btn-primary w-full sm:w-auto">
@@ -467,13 +584,7 @@ export function LoanForm({ accounts }: { accounts: AccountOption[] }) {
   )
 }
 
-export function InstallmentPayForm({
-  installmentId,
-  amount,
-}: {
-  installmentId: string
-  amount: number
-}) {
+export function InstallmentPayForm({ installmentId, amount }: { installmentId: string; amount: number }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
@@ -491,8 +602,19 @@ export function InstallmentPayForm({
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
       {error ? <span className="text-[11px] text-[var(--destructive)]">{error}</span> : null}
-      <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="h-8 rounded-lg border border-[var(--input)] px-2 text-xs" dir="ltr" />
-      <button type="button" onClick={pay} disabled={pending} className="h-8 rounded-lg bg-[var(--primary)] px-3 text-xs font-bold text-white disabled:opacity-50">
+      <input
+        type="date"
+        value={date}
+        onChange={(e) => setDate(e.target.value)}
+        className="h-8 rounded-lg border border-[var(--input)] px-2 text-xs"
+        dir="ltr"
+      />
+      <button
+        type="button"
+        onClick={pay}
+        disabled={pending}
+        className="h-8 rounded-lg bg-[var(--primary)] px-3 text-xs font-bold text-white disabled:opacity-50"
+      >
         {pending ? '…' : `پرداخت ${formatRial(amount, { unit: false })}`}
       </button>
     </div>
@@ -505,7 +627,14 @@ export function ChequeActionForm({
   cheque,
   accounts,
 }: {
-  cheque: { id: string; direction: ChequeDirection; status: ChequeStatus; partyName: string; amount: number; chequeNo: string }
+  cheque: {
+    id: string
+    direction: ChequeDirection
+    status: ChequeStatus
+    partyName: string
+    amount: number
+    chequeNo: string
+  }
   accounts: AccountOption[]
 }) {
   const router = useRouter()
@@ -543,7 +672,11 @@ export function ChequeActionForm({
   return (
     <form onSubmit={submit} className="flex flex-wrap items-center justify-end gap-1.5">
       {error ? <span className="w-full text-left text-[11px] text-[var(--destructive)]">{error}</span> : null}
-      <select value={toStatus} onChange={(e) => setToStatus(e.target.value as ChequeStatus)} className="h-8 rounded-lg border border-[var(--input)] bg-white px-2 text-xs">
+      <select
+        value={toStatus}
+        onChange={(e) => setToStatus(e.target.value as ChequeStatus)}
+        className="h-8 rounded-lg border border-[var(--input)] bg-white px-2 text-xs"
+      >
         {nextStatuses.map((s) => (
           <option key={s} value={s}>
             {chequeStatusLabels[s]}
@@ -551,7 +684,11 @@ export function ChequeActionForm({
         ))}
       </select>
       {needsBank ? (
-        <select value={accountId} onChange={(e) => setAccountId(e.target.value)} className="h-8 rounded-lg border border-[var(--input)] bg-white px-2 text-xs">
+        <select
+          value={accountId}
+          onChange={(e) => setAccountId(e.target.value)}
+          className="h-8 rounded-lg border border-[var(--input)] bg-white px-2 text-xs"
+        >
           {accounts
             .filter((a) => a.subtype === 'bank')
             .map((a) => (
@@ -561,18 +698,47 @@ export function ChequeActionForm({
             ))}
         </select>
       ) : null}
-      <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="h-8 rounded-lg border border-[var(--input)] px-2 text-xs" dir="ltr" />
-      <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="یادداشت" className="h-8 w-24 rounded-lg border border-[var(--input)] px-2 text-xs" />
-      <button type="submit" disabled={pending} className="h-8 rounded-lg bg-[var(--primary)] px-3 text-xs font-bold text-white disabled:opacity-50">
+      <input
+        type="date"
+        value={date}
+        onChange={(e) => setDate(e.target.value)}
+        className="h-8 rounded-lg border border-[var(--input)] px-2 text-xs"
+        dir="ltr"
+      />
+      <input
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        placeholder="یادداشت"
+        className="h-8 w-24 rounded-lg border border-[var(--input)] px-2 text-xs"
+      />
+      <button
+        type="submit"
+        disabled={pending}
+        className="h-8 rounded-lg bg-[var(--primary)] px-3 text-xs font-bold text-white disabled:opacity-50"
+      >
         {pending ? '…' : 'ثبت'}
       </button>
     </form>
   )
 }
 
-/* ────────────────────────── ابطال سند ────────────────────────── */
+/* ────────────────────────── ابطال / برگرداندن (سند معکوس) ────────────────────────── */
 
-export function VoidForm({ kind, id }: { kind: 'sale' | 'purchase'; id: string }) {
+/**
+ * فرم عمومی ابطال و برگرداندن: اکشن مربوطه از صفحه (سرور) داده می‌شود، پس همان فرم
+ * برای فروش، خرید، تسویه، انتقال، سند نقدی، تسهیلات، قسط و چک استفاده می‌شود.
+ */
+export function VoidForm({
+  action,
+  id,
+  label = 'ابطال سند',
+  confirmLabel = 'تأیید ابطال',
+}: {
+  action: VoidAction
+  id: string
+  label?: string
+  confirmLabel?: string
+}) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
@@ -581,8 +747,12 @@ export function VoidForm({ kind, id }: { kind: 'sale' | 'purchase'; id: string }
 
   if (!open) {
     return (
-      <button type="button" onClick={() => setOpen(true)} className="btn-secondary h-10 px-4 text-xs text-[var(--destructive)]">
-        ابطال سند
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="btn-secondary h-9 px-3 text-[11px] text-[var(--destructive)]"
+      >
+        {label}
       </button>
     )
   }
@@ -591,7 +761,7 @@ export function VoidForm({ kind, id }: { kind: 'sale' | 'purchase'; id: string }
     e.preventDefault()
     setError(null)
     startTransition(async () => {
-      const result = kind === 'sale' ? await voidSaleAction(id, reason) : await voidPurchaseAction(id, reason)
+      const result = await action(id, reason)
       if (!result.ok) return setError(result.error)
       setOpen(false)
       router.refresh()
@@ -601,11 +771,19 @@ export function VoidForm({ kind, id }: { kind: 'sale' | 'purchase'; id: string }
   return (
     <form onSubmit={submit} className="flex flex-wrap items-center gap-2">
       {error ? <span className="text-[11px] text-[var(--destructive)]">{error}</span> : null}
-      <input value={reason} onChange={(e) => setReason(e.target.value)} required placeholder="دلیل ابطال" className="field-input h-10 w-48" />
-      <button type="submit" disabled={pending} className="btn-danger h-10 px-4 text-xs">
-        {pending ? '…' : 'تأیید ابطال'}
+      <input
+        value={reason}
+        onChange={(e) => setReason(e.target.value)}
+        required
+        minLength={3}
+        maxLength={255}
+        placeholder="دلیل (حداقل ۳ کاراکتر)"
+        className="field-input h-9 w-48"
+      />
+      <button type="submit" disabled={pending} className="btn-danger h-9 px-3 text-[11px]">
+        {pending ? '…' : confirmLabel}
       </button>
-      <button type="button" onClick={() => setOpen(false)} className="btn-ghost h-10 px-3 text-xs">
+      <button type="button" onClick={() => setOpen(false)} className="btn-ghost h-9 px-3 text-[11px]">
         انصراف
       </button>
     </form>
@@ -614,9 +792,11 @@ export function VoidForm({ kind, id }: { kind: 'sale' | 'purchase'; id: string }
 
 /* ────────────────────────── اشتراک صافی ────────────────────────── */
 
-export function ShareButton({ saleId }: { saleId: string }) {
+export function ShareButton({ saleId, shared }: { saleId: string; shared: boolean }) {
+  const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
+  const [hasLink, setHasLink] = useState(shared)
   const [url, setUrl] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
 
@@ -625,7 +805,20 @@ export function ShareButton({ saleId }: { saleId: string }) {
     startTransition(async () => {
       const result = await shareSaleAction(saleId)
       if (!result.ok) return setError(result.error)
+      setHasLink(true)
       setUrl(`${window.location.origin}/s/${result.data.token}`)
+      router.refresh()
+    })
+  }
+
+  function revoke() {
+    setError(null)
+    startTransition(async () => {
+      const result = await revokeShareSaleAction(saleId)
+      if (!result.ok) return setError(result.error)
+      setHasLink(false)
+      setUrl(null)
+      router.refresh()
     })
   }
 
@@ -643,18 +836,33 @@ export function ShareButton({ saleId }: { saleId: string }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
       {error ? <span className="text-[11px] text-[var(--destructive)]">{error}</span> : null}
-      {!url ? (
-        <button type="button" onClick={generate} disabled={pending} className="btn-secondary h-10 px-4 text-xs">
-          {pending ? '…' : 'ساخت لینک اشتراک صافی'}
-        </button>
-      ) : (
+      {url ? (
         <>
-          <input readOnly value={url} dir="ltr" className="field-input h-10 w-64 text-left text-[11px]" onFocus={(e) => e.target.select()} />
+          <input
+            readOnly
+            value={url}
+            dir="ltr"
+            className="field-input h-10 w-64 text-left text-[11px]"
+            onFocus={(e) => e.target.select()}
+          />
           <button type="button" onClick={copy} className="btn-primary h-10 px-4 text-xs">
             {copied ? 'کپی شد ✓' : 'کپی لینک'}
           </button>
         </>
-      )}
+      ) : null}
+      <button type="button" onClick={generate} disabled={pending} className="btn-secondary h-10 px-4 text-xs">
+        {pending ? '…' : hasLink ? 'لینک جدید (قبلی باطل می‌شود)' : 'ساخت لینک اشتراک صافی'}
+      </button>
+      {hasLink ? (
+        <button
+          type="button"
+          onClick={revoke}
+          disabled={pending}
+          className="btn-ghost h-10 px-3 text-xs text-[var(--destructive)]"
+        >
+          لغو لینک
+        </button>
+      ) : null}
     </div>
   )
 }

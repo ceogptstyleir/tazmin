@@ -3,13 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { requirePermission } from '@/lib/auth-guards'
 import { runAction, type ActionResult } from '@/lib/action-result'
-import {
-  createParty,
-  createProduct,
-  setPartyActive,
-  updateParty,
-  updateProduct,
-} from '@/lib/services/parties'
+import { createParty, createProduct, setPartyActive, updateParty, updateProduct } from '@/lib/services/parties'
 
 export async function createPartyAction(input: unknown): Promise<ActionResult<{ id: string }>> {
   return runAction(async () => {

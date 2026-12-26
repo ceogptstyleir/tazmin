@@ -11,7 +11,16 @@ import {
   roundAmount,
 } from '@/lib/money'
 import { addDaysISO, addMonthsISO, formatJalali, isValidISODate, todayISO } from '@/lib/dates'
-import { permissionsForRole, roleHasPermission, roles } from '@/lib/domain'
+import {
+  canSeePartnerAmounts,
+  canSeePartyLedger,
+  canSeeSaleJournal,
+  permissions,
+  permissionsForRole,
+  roleHasPermission,
+  roles,
+  saleKinds,
+} from '@/lib/domain'
 
 describe('money helpers', () => {
   it('parses Persian and grouped integer input', () => {
@@ -101,5 +110,93 @@ describe('permissions', () => {
     for (const role of roles) {
       expect(permissionsForRole(role).length).toBeGreaterThan(0)
     }
+  })
+
+  it('gives owner and admin the full set and nothing else beyond it', () => {
+    expect(new Set(permissionsForRole('owner'))).toEqual(new Set(permissions))
+    expect(new Set(permissionsForRole('admin'))).toEqual(new Set(permissions))
+    for (const role of roles) {
+      for (const permission of permissionsForRole(role)) {
+        expect(permissions).toContain(permission)
+      }
+      // هیچ مجوزی دوبار در یک نقش نیامده است
+      expect(new Set(permissionsForRole(role)).size).toBe(permissionsForRole(role).length)
+    }
+  })
+
+  it('keeps destructive and administrative permissions away from operating roles', () => {
+    // فروشنده: فقط ثبت فروش و مشاهدهٔ طرف‌حساب/کالا — نه گزارش مالی، نه بهای تمام‌شده، نه ابطال
+    for (const denied of [
+      'sales.void',
+      'sales.share',
+      'costs.manage',
+      'reports.view',
+      'finance.create',
+      'parties.manage',
+    ] as const) {
+      expect(roleHasPermission('seller', denied)).toBe(false)
+    }
+    // صندوق‌دار پول می‌گیرد و می‌دهد و چک می‌زند ولی نمی‌تواند سندی را ابطال کند یا کاربر مدیریت کند
+    for (const denied of [
+      'sales.void',
+      'finance.void',
+      'purchases.void',
+      'users.manage',
+      'settings.manage',
+      'costs.manage',
+    ] as const) {
+      expect(roleHasPermission('cashier', denied)).toBe(false)
+    }
+    // حسابدار اسناد مالی را ابطال می‌کند ولی کاربران و تنظیمات و اسناد خرید/فروش را نه
+    for (const denied of ['users.manage', 'settings.manage', 'sales.void', 'purchases.void'] as const) {
+      expect(roleHasPermission('accountant', denied)).toBe(false)
+    }
+    expect(roleHasPermission('accountant', 'finance.void')).toBe(true)
+    // فقط مشاهده: هیچ مجوز نوشتن ندارد
+    for (const permission of permissionsForRole('viewer')) {
+      expect(permission.endsWith('.view')).toBe(true)
+    }
+  })
+
+  it('never shows ledger, cost or profit data to a role through a side door', () => {
+    // فروشنده (بدون هیچ مجوز مالی): نه سند دفتر کل، نه مانده و صورتحساب طرف‌حساب، نه مبلغ سهم شریک
+    const seller = permissionsForRole('seller')
+    expect(canSeePartyLedger(seller)).toBe(false)
+    expect(canSeeSaleJournal(seller, 'commission')).toBe(false)
+    expect(canSeeSaleJournal(seller, 'trade')).toBe(false)
+    expect(canSeeSaleJournal(seller, 'storage')).toBe(false)
+    // در فروش حق‌العمل‌کار «سود» همان کارمزد و دستمزدِ چاپ‌شده روی خود سند است و راز حساب نیست
+    expect(canSeePartnerAmounts(seller, 'commission')).toBe(true)
+    for (const kind of ['trade', 'storage'] as const) expect(canSeePartnerAmounts(seller, kind)).toBe(false)
+
+    // هر نقشی که مجوز مشاهدهٔ دفتر کل ندارد، در هیچ صفحه‌ای دادهٔ دفتر کل نمی‌بیند
+    for (const role of roles) {
+      const perms = permissionsForRole(role)
+      const ledger = perms.includes('finance.view')
+      const costs = perms.includes('costs.manage')
+      expect(canSeePartyLedger(perms)).toBe(ledger)
+      // سندِ فروش حق‌العمل‌کار ردیف بهای تمام‌شده ندارد؛ سند خرید‌وفروش/سردخانه دارد
+      expect(canSeeSaleJournal(perms, 'commission')).toBe(ledger)
+      for (const kind of ['trade', 'storage'] as const) expect(canSeeSaleJournal(perms, kind)).toBe(ledger && costs)
+      for (const kind of saleKinds) expect(canSeePartnerAmounts(perms, kind)).toBe(kind === 'commission' || costs)
+    }
+
+    // مالک/مدیر/حسابدار همه‌چیز را می‌بینند؛ صندوق‌دار دفتر کل را می‌بیند ولی بهای تمام‌شدهٔ هر سند را نه
+    for (const role of ['owner', 'admin', 'accountant'] as const) {
+      const perms = permissionsForRole(role)
+      expect(canSeePartyLedger(perms)).toBe(true)
+      for (const kind of saleKinds) {
+        expect(canSeeSaleJournal(perms, kind)).toBe(true)
+        expect(canSeePartnerAmounts(perms, kind)).toBe(true)
+      }
+    }
+    const cashier = permissionsForRole('cashier')
+    expect(canSeePartyLedger(cashier)).toBe(true)
+    expect(canSeeSaleJournal(cashier, 'commission')).toBe(true)
+    expect(canSeeSaleJournal(cashier, 'trade')).toBe(false)
+    expect(canSeeSaleJournal(cashier, 'storage')).toBe(false)
+    expect(canSeePartnerAmounts(cashier, 'commission')).toBe(true)
+    expect(canSeePartnerAmounts(cashier, 'trade')).toBe(false)
+    expect(canSeePartnerAmounts(cashier, 'storage')).toBe(false)
   })
 })

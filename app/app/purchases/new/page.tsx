@@ -18,7 +18,11 @@ export default async function NewPurchasePage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="ثبت سند خرید" subtitle="خرید عادی یا خرید به سردخانه" back={{ href: '/app/purchases', label: 'خریدها' }} />
+      <PageHeader
+        title="ثبت سند خرید"
+        subtitle="خرید عادی یا خرید به سردخانه"
+        back={{ href: '/app/purchases', label: 'خریدها' }}
+      />
 
       {suppliers.length === 0 ? (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">

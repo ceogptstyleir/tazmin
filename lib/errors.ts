@@ -1,5 +1,7 @@
 /** خطاهای دامنه با پیام فارسی امن برای نمایش به کاربر */
 
+import { formatJalali } from '@/lib/dates'
+
 export class AppError extends Error {
   constructor(
     public readonly code: string,
@@ -43,6 +45,23 @@ export class ConflictError extends AppError {
   constructor(message: string) {
     super('CONFLICT', message, 409)
     this.name = 'ConflictError'
+  }
+}
+
+/** دورهٔ مالی تا تاریخی قفل شده و سند با تاریخ قدیمی‌تر قابل ثبت/ابطال نیست */
+export class PeriodLockedError extends ConflictError {
+  constructor(closedBefore: string) {
+    super(
+      `دورهٔ مالی تا تاریخ ${formatJalali(closedBefore)} قفل است؛ برای ثبت یا ابطال سند در این بازه ابتدا قفل را بردارید.`,
+    )
+    this.name = 'PeriodLockedError'
+  }
+}
+
+export class TooManyRequestsError extends AppError {
+  constructor(message = 'تلاش‌های شما بیش از حد مجاز است؛ کمی بعد دوباره تلاش کنید.') {
+    super('TOO_MANY_REQUESTS', message, 429)
+    this.name = 'TooManyRequestsError'
   }
 }
 

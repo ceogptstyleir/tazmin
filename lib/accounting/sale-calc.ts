@@ -52,11 +52,7 @@ export function weightLineTotal(unitPricePerKg: number, netWeightG: number): num
   return Math.round((unitPricePerKg * netWeightG) / 1000)
 }
 
-export function computeSaleLines(
-  kind: SaleKind,
-  mode: SaleMode,
-  items: readonly RawSaleItem[],
-): ComputedSale {
+export function computeSaleLines(kind: SaleKind, mode: SaleMode, items: readonly RawSaleItem[]): ComputedSale {
   if (items.length === 0) throw new CalcError('حداقل یک ردیف بار لازم است')
 
   const computed: ComputedSaleItem[] = []

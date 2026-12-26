@@ -31,7 +31,7 @@ import {
   createTransfer,
   payLoanInstallment,
 } from '@/lib/services/finance'
-import { getTrialBalance } from '@/lib/services/reports'
+import { getAccountBalances, getTrialBalance } from '@/lib/services/reports'
 import { loadChart } from '@/lib/accounting/ledger'
 
 const run = process.env.RUN_SEED === '1' && Boolean(process.env.DATABASE_URL)
@@ -70,6 +70,7 @@ describe.skipIf(!run)('demo seed', () => {
     const orgName = 'بنگاه میوه و تره‌بار تضمین'
     const { orgId } = await db.transaction(async (tx) => provisionOrganization(tx, { userId, orgName }))
 
+    const ownerMembershipId = randomUUID()
     const ctx: SessionContext = {
       userId,
       userName: 'مدیر نمونه',
@@ -78,7 +79,8 @@ describe.skipIf(!run)('demo seed', () => {
       orgName,
       role: 'owner' as Role,
       permissions: rolePermissions.owner as readonly Permission[],
-      membershipId: randomUUID(),
+      membershipId: ownerMembershipId,
+      orgs: [{ orgId, orgName, role: 'owner' as Role, membershipId: ownerMembershipId }],
     }
 
     await updateOrgSettings(ctx, {
@@ -174,7 +176,14 @@ describe.skipIf(!run)('demo seed', () => {
         },
       ],
       expenses: [
-        { title: 'کرایهٔ حمل تا میدان', amount: 2_500_000, expenseDate: d(-10), paymentMethod: 'cash', accountId: null, cheque: null },
+        {
+          title: 'کرایهٔ حمل تا میدان',
+          amount: 2_500_000,
+          expenseDate: d(-10),
+          paymentMethod: 'cash',
+          accountId: null,
+          cheque: null,
+        },
       ],
       partners: [{ partnerId: partnerMohammadi, shareBps: 2000 }],
       notes: 'بار سالم تحویل شد.',
@@ -201,7 +210,14 @@ describe.skipIf(!run)('demo seed', () => {
         },
       ],
       expenses: [
-        { title: 'کارگری تخلیه', amount: 1_500_000, expenseDate: d(-6), paymentMethod: 'cash', accountId: null, cheque: null },
+        {
+          title: 'کارگری تخلیه',
+          amount: 1_500_000,
+          expenseDate: d(-6),
+          paymentMethod: 'cash',
+          accountId: null,
+          cheque: null,
+        },
       ],
       partners: [{ partnerId: partnerKarimi, shareBps: 1500 }],
       notes: '',
@@ -225,8 +241,22 @@ describe.skipIf(!run)('demo seed', () => {
         },
       ],
       expenses: [
-        { title: 'کرایهٔ حمل به سردخانه', amount: 6_000_000, expenseDate: d(-8), paymentMethod: 'cash', accountId: null, cheque: null },
-        { title: 'کارگری و تخلیه در سردخانه', amount: 3_000_000, expenseDate: d(-8), paymentMethod: 'cash', accountId: null, cheque: null },
+        {
+          title: 'کرایهٔ حمل به سردخانه',
+          amount: 6_000_000,
+          expenseDate: d(-8),
+          paymentMethod: 'cash',
+          accountId: null,
+          cheque: null,
+        },
+        {
+          title: 'کارگری و تخلیه در سردخانه',
+          amount: 3_000_000,
+          expenseDate: d(-8),
+          paymentMethod: 'cash',
+          accountId: null,
+          cheque: null,
+        },
       ],
       partners: [],
       notes: 'بار با میانگین بهای هر کیلو ۵۹٬۵۰۰ ریال.',
@@ -243,35 +273,55 @@ describe.skipIf(!run)('demo seed', () => {
       saleType: 'cash',
       mode: 'net_weight',
       items: [
-        { description: 'پرتقال تامسون از سردخانه', count: 0, grossWeightG: 0, tareWeightG: 0, netWeightG: 600_000, unitPrice: 92_000, commissionBps: 0, laborAmount: 0 },
+        {
+          description: 'پرتقال تامسون از سردخانه',
+          count: 0,
+          grossWeightG: 0,
+          tareWeightG: 0,
+          netWeightG: 600_000,
+          unitPrice: 92_000,
+          commissionBps: 0,
+          laborAmount: 0,
+        },
       ],
       partners: [{ partnerId: partnerMohammadi, shareBps: 1000 }],
       notes: '۶۰۰ کیلوگرم تحویل رستوران.',
     })
 
     /* ── خرید آزاد (غیر سردخانه‌ای) ── */
+    // ۱٬۰۰۰ کیلوگرم خیار گلخانه‌ای × ۹۵٬۰۰۰ ریال = ۹۵٬۰۰۰٬۰۰۰ ریال موجودی کالا
+    // (کرایهٔ حمل در خرید آزاد مستقیماً هزینهٔ حمل می‌شود و به بهای موجودی اضافه نمی‌شود)
     await createPurchase(ctx, {
       kind: 'trade',
       supplierId: supplierGhasemi,
       date: d(-12),
       items: [
         {
-          description: 'هندوانهٔ جیرفت',
+          description: 'خیار گلخانه‌ای (۱۰۰۰ کیلوگرم)',
           count: 0,
-          grossWeightG: 3_050_000,
-          tareWeightG: 50_000,
-          netWeightG: 3_000_000,
-          unitPrice: 18_000,
+          grossWeightG: 1_040_000,
+          tareWeightG: 40_000,
+          netWeightG: 1_000_000,
+          unitPrice: 95_000,
         },
       ],
       expenses: [
-        { title: 'کرایهٔ حمل', amount: 1_800_000, expenseDate: d(-12), paymentMethod: 'cash', accountId: null, cheque: null },
+        {
+          title: 'کرایهٔ حمل',
+          amount: 1_800_000,
+          expenseDate: d(-12),
+          paymentMethod: 'cash',
+          accountId: null,
+          cheque: null,
+        },
       ],
       partners: [],
       notes: '',
     })
 
     /* ── فروش آزاد ── */
+    // ۸۰۰ کیلوگرم از همان خیار × ۱۸۰٬۰۰۰ ریال = ۱۴۴٬۰۰۰٬۰۰۰ ریال؛
+    // بهای تمام‌شده = ۸۰۰ × ۹۵٬۰۰۰ = ۷۶٬۰۰۰٬۰۰۰ ریال (۲۰۰ کیلو، ۱۹٬۰۰۰٬۰۰۰ ریال در انبار می‌ماند)
     await createSale(ctx, {
       kind: 'trade',
       customerId: customerGreen,
@@ -279,9 +329,18 @@ describe.skipIf(!run)('demo seed', () => {
       saleType: 'cash',
       mode: 'net_weight',
       items: [
-        { description: 'خیار گلخانه‌ای', count: 0, grossWeightG: 0, tareWeightG: 0, netWeightG: 800_000, unitPrice: 180_000, commissionBps: 0, laborAmount: 0 },
+        {
+          description: 'خیار گلخانه‌ای',
+          count: 0,
+          grossWeightG: 0,
+          tareWeightG: 0,
+          netWeightG: 800_000,
+          unitPrice: 180_000,
+          commissionBps: 0,
+          laborAmount: 0,
+        },
       ],
-      costTotal: 88_000_000,
+      costTotal: 76_000_000,
       partners: [{ partnerId: partnerKarimi, shareBps: 1000 }],
       notes: '',
     })
@@ -341,24 +400,30 @@ describe.skipIf(!run)('demo seed', () => {
     })
 
     // چرخهٔ چک دریافتی: واگذاری به بانک → وصول
-    const receivedCheque = (
-      await db
-        .select()
-        .from(chequesTable)
-        .where(eq(chequesTable.orgId, orgId))
-        .then((rows) => rows.find((c) => c.direction === 'received' && c.chequeNo === '458721'))
-    )!
-    await changeChequeStatus(ctx, receivedCheque.id, { toStatus: 'deposited', date: d(-1), accountId: bankId, note: 'واگذاری به بانک ملت' })
-    await changeChequeStatus(ctx, receivedCheque.id, { toStatus: 'cleared', date: today, accountId: bankId, note: 'وصول شد' })
+    const receivedCheque = (await db
+      .select()
+      .from(chequesTable)
+      .where(eq(chequesTable.orgId, orgId))
+      .then((rows) => rows.find((c) => c.direction === 'received' && c.chequeNo === '458721')))!
+    await changeChequeStatus(ctx, receivedCheque.id, {
+      toStatus: 'deposited',
+      date: d(-1),
+      accountId: bankId,
+      note: 'واگذاری به بانک ملت',
+    })
+    await changeChequeStatus(ctx, receivedCheque.id, {
+      toStatus: 'cleared',
+      date: today,
+      accountId: bankId,
+      note: 'وصول شد',
+    })
 
     // چرخهٔ چک صادره: پرداخت
-    const issuedCheque = (
-      await db
-        .select()
-        .from(chequesTable)
-        .where(eq(chequesTable.orgId, orgId))
-        .then((rows) => rows.find((c) => c.direction === 'issued' && c.chequeNo === '778123'))
-    )!
+    const issuedCheque = (await db
+      .select()
+      .from(chequesTable)
+      .where(eq(chequesTable.orgId, orgId))
+      .then((rows) => rows.find((c) => c.direction === 'issued' && c.chequeNo === '778123')))!
     await changeChequeStatus(ctx, issuedCheque.id, { toStatus: 'paid', date: today, accountId: bankId, note: 'نقد شد' })
 
     /* ── انتقال وجه و ورود نقدی متفرقه ── */
@@ -433,6 +498,13 @@ describe.skipIf(!run)('demo seed', () => {
     /* ── بررسی نهایی سلامت داده ── */
     const trial = await getTrialBalance(orgId)
     expect(trial.balanced).toBe(true)
+
+    // موجودی انبار و سردخانه هرگز نباید منفی شود (بهای تمام‌شدهٔ دستی نباید از موجودی بیشتر باشد)
+    const balances = await getAccountBalances(orgId)
+    const inventory = balances.find((b) => b.account.code === '1105')
+    const storageInventory = balances.find((b) => b.account.code === '1106')
+    expect(inventory?.balance).toBe(19_000_000)
+    expect(storageInventory?.balance).toBe(83_300_000)
 
     console.log(`دادهٔ نمونه ساخته شد — ورود با ${DEMO_EMAIL} / ${DEMO_PASSWORD}`)
   })

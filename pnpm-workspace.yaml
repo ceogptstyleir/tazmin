@@ -1,5 +1,8 @@
 packages:
-  - "."
+  - '.'
 allowBuilds:
   esbuild: true
   sharp: true
+overrides:
+  # drizzle-kit هنوز esbuild 0.18 را از طریق @esbuild-kit می‌آورد (GHSA-67mh-4wv8-2f99)
+  '@esbuild-kit/core-utils>esbuild': '0.25.12'

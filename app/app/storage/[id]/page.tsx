@@ -17,6 +17,8 @@ export default async function LotPage({ params }: { params: Params }) {
   if (!detail) notFound()
 
   const { lot, sales } = detail
+  // ارقام بهای تمام‌شده و سود فقط برای دارندگان مجوز نمایش داده می‌شود
+  const canManageCosts = hasPermission(ctx, 'costs.manage')
   const soldWeight = lot.inboundWeightG - lot.remainingWeightG
   const soldAmount = sales.reduce((s, x) => s + x.amount, 0)
   const avgSalePrice = soldWeight > 0 ? Math.round((soldAmount * 1000) / soldWeight) : 0
@@ -40,37 +42,54 @@ export default async function LotPage({ params }: { params: Params }) {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="وزن اولیه" value={formatKg(lot.inboundWeightG)} />
         <StatCard label="وزن باقیمانده" value={formatKg(lot.remainingWeightG)} tone="primary" />
-        <StatCard label="میانگین خرید هر کیلو" value={formatRial(lot.avgCostPerKg)} />
+        {canManageCosts ? <StatCard label="میانگین خرید هر کیلو" value={formatRial(lot.avgCostPerKg)} /> : null}
         <StatCard label="میانگین فروش هر کیلو" value={soldWeight > 0 ? formatRial(avgSalePrice) : '—'} tone="success" />
+        {canManageCosts ? (
+          <StatCard
+            label="سود محقق‌شده"
+            value={formatRial(realizedProfit)}
+            tone={realizedProfit >= 0 ? 'success' : 'danger'}
+          />
+        ) : null}
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <Card className="space-y-2 p-4 text-sm">
-          <div className="text-sm font-bold">بهای تمام‌شده</div>
-          <Row label="جمع بهای بار + کرایه" value={formatRial(lot.costTotal)} />
-          <Row label="بهای باقیماندهٔ موجودی" value={formatRial(lot.remainingCost)} />
-          <Row label="بهای فروش‌رفته" value={formatRial(lot.costTotal - lot.remainingCost)} />
-          <div className="flex justify-between border-t border-[var(--border)] pt-2 font-bold">
-            <span>سود محقق‌شده تا این لحظه</span>
-            <span className={realizedProfit >= 0 ? 'text-[var(--success)]' : 'text-[var(--destructive)]'}>{formatRial(realizedProfit)}</span>
-          </div>
-        </Card>
+        {canManageCosts ? (
+          <Card className="space-y-2 p-4 text-sm">
+            <div className="text-sm font-bold">بهای تمام‌شده</div>
+            <Row label="جمع بهای بار + کرایه" value={formatRial(lot.costTotal)} />
+            <Row label="بهای باقیماندهٔ موجودی" value={formatRial(lot.remainingCost)} />
+            <Row label="بهای فروش‌رفته" value={formatRial(lot.costTotal - lot.remainingCost)} />
+            <div className="flex justify-between border-t border-[var(--border)] pt-2 font-bold">
+              <span>سود محقق‌شده تا این لحظه</span>
+              <span className={realizedProfit >= 0 ? 'text-[var(--success)]' : 'text-[var(--destructive)]'}>
+                {formatRial(realizedProfit)}
+              </span>
+            </div>
+          </Card>
+        ) : null}
         <Card className="space-y-2 p-4 text-sm">
           <div className="flex items-center justify-between">
             <span className="text-sm font-bold">وضعیت بار</span>
-            <Badge tone={lot.status === 'open' ? 'success' : 'neutral'}>{lot.status === 'open' ? 'باز' : 'بسته‌شده'}</Badge>
+            <Badge tone={lot.status === 'open' ? 'success' : 'neutral'}>
+              {lot.status === 'open' ? 'باز' : 'بسته‌شده'}
+            </Badge>
           </div>
           <Row label="وزن فروش‌رفته" value={formatKg(soldWeight)} />
           <Row label="جمع فروش" value={formatRial(soldAmount)} />
           <Row label="تعداد اسناد فروش" value={toPersianDigits(sales.length)} />
-          {lot.expensesTotal > 0 ? <Row label="کرایه و مخارج سرمایه‌شده" value={formatRial(lot.expensesTotal)} /> : null}
+          {canManageCosts && lot.expensesTotal > 0 ? (
+            <Row label="کرایه و مخارج سرمایه‌شده" value={formatRial(lot.expensesTotal)} />
+          ) : null}
         </Card>
       </div>
 
       <div>
         <h2 className="mb-3 text-sm font-bold">فروش‌های این بار</h2>
         {sales.length === 0 ? (
-          <Card className="p-6 text-center text-xs text-[var(--muted-foreground)]">هنوز از این بار فروشی ثبت نشده است.</Card>
+          <Card className="p-6 text-center text-xs text-[var(--muted-foreground)]">
+            هنوز از این بار فروشی ثبت نشده است.
+          </Card>
         ) : (
           <div className="table-wrap">
             <table className="table-base">

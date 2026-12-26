@@ -2,8 +2,8 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { requirePagePermission, hasPermission } from '@/lib/auth-guards'
 import { getPurchaseDetail } from '@/lib/services/purchases'
-import { getOrg } from '@/lib/services/common'
-import { db } from '@/lib/db'
+import { getOrgById } from '@/lib/services/common'
+import { voidPurchaseAction } from '@/app/actions/purchases'
 import { PurchaseInvoice, type PurchaseInvoiceCopy } from '@/components/invoice/purchase-invoice'
 import { CopySwitcher } from '@/components/invoice/copy-switcher'
 import { PrintButton } from '@/components/print-button'
@@ -25,7 +25,7 @@ export default async function PurchaseDetailPage({ params, searchParams }: { par
   const detail = await getPurchaseDetail(ctx.orgId, id)
   if (!detail) notFound()
   const { purchase, items, expenses, partners, lot } = detail
-  const org = await getOrg(db, ctx.orgId)
+  const org = await getOrgById(ctx.orgId)
   const copy: PurchaseInvoiceCopy = copyParam === 'seller' ? 'seller' : 'buyer'
 
   return (
@@ -39,7 +39,7 @@ export default async function PurchaseDetailPage({ params, searchParams }: { par
             <div className="flex flex-wrap items-center gap-2">
               <PrintButton label="چاپ فاکتور" />
               {purchase.status === 'posted' && hasPermission(ctx, 'purchases.void') ? (
-                <VoidForm kind="purchase" id={purchase.id} />
+                <VoidForm action={voidPurchaseAction} id={purchase.id} />
               ) : null}
             </div>
           }
@@ -106,7 +106,9 @@ export default async function PurchaseDetailPage({ params, searchParams }: { par
             <p className="text-xs text-[var(--muted-foreground)]">هزینهٔ جانبی ثبت نشده است.</p>
           )}
           {partners.length > 0 ? (
-            <p className="text-[11px] text-[var(--muted-foreground)]">شرکای سند: {partners.map((p) => p.partnerName).join('، ')}</p>
+            <p className="text-[11px] text-[var(--muted-foreground)]">
+              شرکای سند: {partners.map((p) => p.partnerName).join('، ')}
+            </p>
           ) : null}
           {lot ? (
             <div className="border-t border-[var(--border)] pt-2">

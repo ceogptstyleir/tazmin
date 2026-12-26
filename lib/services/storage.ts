@@ -1,5 +1,5 @@
 import 'server-only'
-import { and, asc, desc, eq } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { parties, saleItems, sales, storageLots, type StorageLot } from '@/lib/db/schema'
 import { NotFoundError } from '@/lib/errors'
@@ -7,10 +7,7 @@ import { NotFoundError } from '@/lib/errors'
 export type LotRow = StorageLot & { supplierName: string; soldWeightG: number }
 
 /** فهرست بارهای سردخانه با وزن و بهای فروش‌رفته */
-export async function listLots(
-  orgId: string,
-  filters: { status?: 'open' | 'closed' } = {},
-): Promise<LotRow[]> {
+export async function listLots(orgId: string, filters: { status?: 'open' | 'closed' } = {}): Promise<LotRow[]> {
   const conditions = [eq(storageLots.orgId, orgId)]
   if (filters.status) conditions.push(eq(storageLots.status, filters.status))
 
@@ -21,19 +18,28 @@ export async function listLots(
     .where(and(...conditions))
     .orderBy(asc(storageLots.status), desc(storageLots.date), desc(storageLots.lotNo))
 
-  const sold = await db
-    .select({
-      lotId: sales.lotId,
-      weight: saleItems.netWeightG,
-    })
-    .from(saleItems)
-    .innerJoin(sales, eq(sales.id, saleItems.saleId))
-    .where(and(eq(sales.orgId, orgId), eq(sales.kind, 'storage'), eq(sales.status, 'posted')))
+  // وزن فروش‌رفته فقط برای بارهای همین فهرست، با تجمیع در SQL (نه خواندن همهٔ ردیف‌های فروش)
+  const lotIds = rows.map((r) => r.lot.id)
+  const sold = lotIds.length
+    ? await db
+        .select({ lotId: sales.lotId, weight: sql<string>`coalesce(sum(${saleItems.netWeightG}), 0)` })
+        .from(sales)
+        .innerJoin(saleItems, eq(saleItems.saleId, sales.id))
+        .where(
+          and(
+            eq(sales.orgId, orgId),
+            eq(sales.kind, 'storage'),
+            eq(sales.status, 'posted'),
+            inArray(sales.lotId, lotIds),
+          ),
+        )
+        .groupBy(sales.lotId)
+    : []
 
   const soldByLot = new Map<string, number>()
   for (const s of sold) {
     if (!s.lotId) continue
-    soldByLot.set(s.lotId, (soldByLot.get(s.lotId) ?? 0) + s.weight)
+    soldByLot.set(s.lotId, Number(s.weight))
   }
 
   return rows.map((r) => ({

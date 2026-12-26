@@ -2,13 +2,15 @@ import Link from 'next/link'
 import { requirePagePermission, hasPermission } from '@/lib/auth-guards'
 import { listSales } from '@/lib/services/sales'
 import { Badge, EmptyState, Money, PageHeader } from '@/components/ui'
+import { Pagination } from '@/components/pagination'
 import { formatJalali } from '@/lib/dates'
-import { toPersianDigits } from '@/lib/money'
+import { formatRial, toPersianDigits } from '@/lib/money'
 import { saleKindLabels, saleKinds, type SaleKind } from '@/lib/domain'
+import { pageParamSchema } from '@/lib/validation/schemas'
 
 export const metadata = { title: 'فروش‌ها' }
 
-type SearchParams = Promise<{ kind?: string; from?: string; to?: string }>
+type SearchParams = Promise<{ kind?: string; from?: string; to?: string; page?: string }>
 
 export default async function SalesPage({ searchParams }: { searchParams: SearchParams }) {
   const ctx = await requirePagePermission('sales.view')
@@ -16,15 +18,16 @@ export default async function SalesPage({ searchParams }: { searchParams: Search
   const kind = saleKinds.includes(sp.kind as SaleKind) ? (sp.kind as SaleKind) : undefined
   const from = /^\d{4}-\d{2}-\d{2}$/.test(sp.from ?? '') ? sp.from : undefined
   const to = /^\d{4}-\d{2}-\d{2}$/.test(sp.to ?? '') ? sp.to : undefined
+  const page = pageParamSchema.parse(sp.page)
 
-  const rows = await listSales(ctx.orgId, { kind, from, to, limit: 150 })
-  const total = rows.filter((r) => r.status === 'posted').reduce((s, r) => s + r.netTotal, 0)
+  const result = await listSales(ctx.orgId, { kind, from, to, page })
+  const { rows } = result
 
   return (
     <div className="space-y-4">
       <PageHeader
         title="فروش‌ها"
-        subtitle={`${toPersianDigits(rows.length)} سند · جمع ${toPersianDigits(total.toLocaleString('en-US'))} ریال`}
+        subtitle={`${toPersianDigits(result.total)} سند · جمع اسناد معتبر ${formatRial(result.postedTotal, { unit: false })} ریال`}
         action={
           hasPermission(ctx, 'sales.create') ? (
             <Link href="/app/sales/new" className="btn-primary h-10 px-4 text-xs">
@@ -76,7 +79,11 @@ export default async function SalesPage({ searchParams }: { searchParams: Search
       ) : (
         <div className="card divide-y divide-[var(--border)]">
           {rows.map((s) => (
-            <Link key={s.id} href={`/app/sales/${s.id}`} className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--secondary)]">
+            <Link
+              key={s.id}
+              href={`/app/sales/${s.id}`}
+              className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--secondary)]"
+            >
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-sm font-bold">{s.customerName}</span>
@@ -90,12 +97,17 @@ export default async function SalesPage({ searchParams }: { searchParams: Search
                 </div>
               </div>
               <div className="shrink-0 text-left">
-                <Money value={s.netTotal} className={`text-sm font-bold ${s.status === 'void' ? 'line-through opacity-60' : ''}`} />
+                <Money
+                  value={s.netTotal}
+                  className={`text-sm font-bold ${s.status === 'void' ? 'line-through opacity-60' : ''}`}
+                />
               </div>
             </Link>
           ))}
         </div>
       )}
+
+      {result.totalPages > 1 ? <Pagination result={result} basePath="/app/sales" params={{ kind, from, to }} /> : null}
     </div>
   )
 }

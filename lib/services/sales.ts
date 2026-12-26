@@ -1,8 +1,11 @@
 import 'server-only'
-import { createHash, randomBytes } from 'node:crypto'
-import { and, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm'
+import { randomBytes } from 'node:crypto'
+import { and, asc, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import {
+  accounts,
+  journalEntries,
+  journalLines,
   organizations,
   parties,
   saleExpenses,
@@ -10,17 +13,35 @@ import {
   salePartners,
   sales,
   storageLots,
+  type JournalEntry,
   type Sale,
   type SaleExpense,
   type SaleItem,
   type SalePartner,
   type StorageLot,
 } from '@/lib/db/schema'
-import type { SessionContext } from '@/lib/auth-guards'
+import { hasPermission, type SessionContext, assertPermission } from '@/lib/auth-guards'
 import { writeAudit } from '@/lib/audit'
+import type { OrgSettings } from '@/lib/domain'
 import { ValidationError, NotFoundError, ConflictError } from '@/lib/errors'
-import { getOrgSettings, insertCheque, parseInput, requireMoneyAccount, requireParty } from '@/lib/services/common'
-import { loadChart, nextDocumentNumber, postJournalEntry, reverseJournalEntry } from '@/lib/accounting/ledger'
+import {
+  cancelCheques,
+  expenseChequeIds,
+  getOrgSettings,
+  hashToken,
+  insertCheque,
+  parseInput,
+  requireMoneyAccount,
+  requireOwnedProducts,
+  requireParty,
+} from '@/lib/services/common'
+import {
+  accountTotals,
+  loadChart,
+  nextDocumentNumber,
+  postJournalEntry,
+  reverseDocument,
+} from '@/lib/accounting/ledger'
 import {
   commissionSalePosting,
   computeCommissionTotals,
@@ -29,7 +50,8 @@ import {
   tradeSalePosting,
 } from '@/lib/accounting/postings'
 import { CalcError, computePartnerShares, computeSaleLines } from '@/lib/accounting/sale-calc'
-import { createSaleSchema, type CreateSaleInput, type SaleItemInput } from '@/lib/validation/schemas'
+import { TOKEN_RE, createSaleSchema, type CreateSaleInput, type SaleItemInput } from '@/lib/validation/schemas'
+import { pageBounds, pageResult, type PageInput, type PageResult } from '@/lib/pagination'
 
 function calc<T>(fn: () => T): T {
   try {
@@ -38,10 +60,6 @@ function calc<T>(fn: () => T): T {
     if (e instanceof CalcError) throw new ValidationError(e.message)
     throw e
   }
-}
-
-function hashToken(raw: string): string {
-  return createHash('sha256').update(raw).digest('hex')
 }
 
 function toRawItems(items: SaleItemInput[]) {
@@ -61,14 +79,22 @@ function toRawItems(items: SaleItemInput[]) {
 /**
  * ثبت سند فروش (حق‌العمل / خرید و فروش / سردخانه) — کل عملیات در یک تراکنش:
  * اعتبارسنجی → محاسبه → سند دفتر کل → ردیف‌ها → مخارج و چک‌ها → شرکا → رویدادنگار.
+ * فروش نقدی: رسید نقد مشتری در همان سند دفتر کل ثبت می‌شود (صندوق پیش‌فرض).
+ * بهای تمام‌شدهٔ دستی فقط با مجوز costs.manage پذیرفته می‌شود.
  */
 export async function createSale(ctx: SessionContext, rawInput: unknown): Promise<{ id: string; number: number }> {
+  assertPermission(ctx, 'sales.create')
   const input = parseInput(createSaleSchema, rawInput) as CreateSaleInput
 
   return db.transaction(async (tx) => {
     const settings = await getOrgSettings(tx, ctx.orgId)
     const chart = await loadChart(tx, ctx.orgId)
     const customer = await requireParty(tx, ctx.orgId, input.customerId, ['customer'])
+    await requireOwnedProducts(
+      tx,
+      ctx.orgId,
+      input.items.map((i) => i.productId),
+    )
 
     let computed: ReturnType<typeof computeSaleLines>
     let commissionTotal = 0
@@ -106,8 +132,19 @@ export async function createSale(ctx: SessionContext, rawInput: unknown): Promis
       const totals = computeTradeTotals({ subtotal: computed.subtotal, roundingMode: settings.rounding })
       rounding = totals.rounding
       netTotal = totals.netTotal
-      cogs = input.costTotal
+      // بهای تمام‌شدهٔ دستی فقط با مجوز؛ بدون مجوز نادیده گرفته می‌شود تا سود قابل دستکاری نباشد
+      cogs = hasPermission(ctx, 'costs.manage') ? input.costTotal : 0
       if (cogs > computed.subtotal) throw new ValidationError('بهای تمام‌شده نمی‌تواند از مبلغ فروش بیشتر باشد.')
+      if (cogs > 0) {
+        // بهای تمام‌شده نباید موجودی کالای انبار را منفی کند
+        const inv = await accountTotals(tx, ctx.orgId, chart.byKey.inventory, { to: input.date })
+        const available = Math.max(0, inv.debit - inv.credit)
+        if (cogs > available) {
+          throw new ValidationError(
+            'بهای تمام‌شده از موجودی کالای انبار در این تاریخ بیشتر است؛ ابتدا خرید کالا را ثبت کنید.',
+          )
+        }
+      }
       profitBase = computed.subtotal - cogs
     } else {
       // فروش از سردخانه: بار باید باز باشد و وزن خالص ردیف‌ها موجود باشد
@@ -188,8 +225,8 @@ export async function createSale(ctx: SessionContext, rawInput: unknown): Promis
       }
     }
 
-    const rawShareToken = randomBytes(24).toString('base64url')
-
+    // فروش نقدی: رسید نقد به صندوق پیش‌فرض
+    const cashAccountId = input.saleType === 'cash' ? (chart.money.find((m) => m.subtype === 'cash')?.id ?? null) : null
     const lines =
       input.kind === 'commission'
         ? commissionSalePosting({
@@ -211,6 +248,7 @@ export async function createSale(ctx: SessionContext, rawInput: unknown): Promis
               accountId: expenseRows[i]?.accountId ?? null,
             })),
             partners: partners.map((p) => ({ partnerId: p.partnerId, shareAmount: p.shareAmount })),
+            cashAccountId,
           })
         : tradeSalePosting({
             date: input.date,
@@ -222,6 +260,7 @@ export async function createSale(ctx: SessionContext, rawInput: unknown): Promis
             cogs,
             fromStorage: input.kind === 'storage',
             partners: partners.map((p) => ({ partnerId: p.partnerId, shareAmount: p.shareAmount })),
+            cashAccountId,
           })
 
     const label =
@@ -261,7 +300,8 @@ export async function createSale(ctx: SessionContext, rawInput: unknown): Promis
       netTotal,
       costTotal: cogs,
       notes: input.notes || null,
-      shareToken: hashToken(rawShareToken),
+      // لینک عمومی تا زمانی که صاحب مجوز نسازد وجود ندارد
+      shareToken: null,
       journalEntryId,
       createdBy: ctx.userId,
     })
@@ -319,17 +359,25 @@ export async function createSale(ctx: SessionContext, rawInput: unknown): Promis
       entityType: 'sale',
       entityId: saleId,
       summary: `${label} برای ${customer.name} — ${netTotal} ریال`,
-      meta: { kind: input.kind, netTotal, items: computed.items.length },
+      meta: { kind: input.kind, netTotal, items: computed.items.length, saleType: input.saleType },
     })
 
     return { id: saleId, number }
   })
 }
 
-/** ابطال سند فروش: سند معکوس در دفتر + بازگرداندن موجودی سردخانه */
-export async function voidSale(ctx: SessionContext, saleId: string, reason: string): Promise<void> {
-  const cleanReason = reason.trim()
-  if (cleanReason.length < 3) throw new ValidationError('دلیل ابطال را بنویسید.')
+/** دلیل ابطال را پاک/بررسی می‌کند */
+function cleanReason(reason: unknown): string {
+  if (typeof reason !== 'string') throw new ValidationError('دلیل ابطال را بنویسید.')
+  const cleaned = reason.trim()
+  if (cleaned.length < 3 || cleaned.length > 255) throw new ValidationError('دلیل ابطال را بنویسید (حداقل ۳ کاراکتر).')
+  return cleaned
+}
+
+/** ابطال سند فروش: سند معکوس در دفتر + بازگرداندن موجودی سردخانه + ابطال چک‌های مخارج */
+export async function voidSale(ctx: SessionContext, saleId: string, reason: unknown): Promise<void> {
+  assertPermission(ctx, 'sales.void')
+  const cleanReasonValue = cleanReason(reason)
 
   await db.transaction(async (tx) => {
     const rows = await tx
@@ -340,7 +388,6 @@ export async function voidSale(ctx: SessionContext, saleId: string, reason: stri
     const sale = rows[0]
     if (!sale) throw new NotFoundError('سند فروش پیدا نشد.')
     if (sale.status === 'void') throw new ConflictError('این سند قبلاً ابطال شده است.')
-    if (sale.locked) throw new ConflictError('سند قفل است و قابل ابطال نیست.')
     if (!sale.journalEntryId) throw new ConflictError('سند دفتر کل برای این فروش یافت نشد.')
 
     if (sale.kind === 'storage' && sale.lotId) {
@@ -364,18 +411,24 @@ export async function voidSale(ctx: SessionContext, saleId: string, reason: stri
       }
     }
 
-    const voidEntryId = await reverseJournalEntry(tx, {
+    const voidEntryId = await reverseDocument(tx, {
       orgId: ctx.orgId,
       userId: ctx.userId,
       entryId: sale.journalEntryId,
-      date: new Date().toISOString().slice(0, 10),
-      description: `ابطال سند فروش شماره ${sale.number} — ${cleanReason}`,
+      originalDate: sale.date,
+      description: `ابطال سند فروش شماره ${sale.number} — ${cleanReasonValue}`,
     })
 
-    await tx
-      .update(sales)
-      .set({ status: 'void', voidEntryId, updatedAt: new Date() })
-      .where(eq(sales.id, sale.id))
+    // چک‌های خرج بار این سند باید هنوز در وضعیت اولیه باشند؛ وگرنه کل ابطال لغو می‌شود
+    await cancelCheques(tx, {
+      orgId: ctx.orgId,
+      userId: ctx.userId,
+      chequeIds: await expenseChequeIds(tx, 'sale', sale.id, ctx.orgId),
+      journalEntryId: voidEntryId,
+      note: `ابطال سند فروش شماره ${sale.number}`,
+    })
+
+    await tx.update(sales).set({ status: 'void', voidEntryId, updatedAt: new Date() }).where(eq(sales.id, sale.id))
 
     await writeAudit(tx, {
       orgId: ctx.orgId,
@@ -383,7 +436,7 @@ export async function voidSale(ctx: SessionContext, saleId: string, reason: stri
       action: 'sale.void',
       entityType: 'sale',
       entityId: sale.id,
-      summary: `ابطال فروش شماره ${sale.number} — ${cleanReason}`,
+      summary: `ابطال فروش شماره ${sale.number} — ${cleanReasonValue}`,
     })
   })
 }
@@ -392,25 +445,39 @@ export async function voidSale(ctx: SessionContext, saleId: string, reason: stri
 
 export type SaleListRow = Sale & { customerName: string; supplierName: string | null }
 
+export type SaleListResult = PageResult<SaleListRow> & {
+  /** جمع مبلغ اسناد معتبرِ همهٔ نتایج فیلتر (نه فقط این صفحه) */
+  postedTotal: number
+}
+
 export async function listSales(
   orgId: string,
-  filters: { from?: string; to?: string; kind?: Sale['kind']; limit?: number } = {},
-): Promise<SaleListRow[]> {
+  filters: { from?: string; to?: string; kind?: Sale['kind'] } & PageInput = {},
+): Promise<SaleListResult> {
   const conditions = [eq(sales.orgId, orgId)]
   if (filters.from) conditions.push(gte(sales.date, filters.from))
   if (filters.to) conditions.push(lte(sales.date, filters.to))
   if (filters.kind) conditions.push(eq(sales.kind, filters.kind))
+  const where = and(...conditions)
+  const bounds = pageBounds(filters)
 
-  const rows = await db
-    .select({
-      sale: sales,
-      customerName: parties.name,
-    })
-    .from(sales)
-    .innerJoin(parties, eq(parties.id, sales.customerId))
-    .where(and(...conditions))
-    .orderBy(desc(sales.date), desc(sales.number))
-    .limit(filters.limit ?? 100)
+  const [rows, aggregates] = await Promise.all([
+    db
+      .select({ sale: sales, customerName: parties.name })
+      .from(sales)
+      .innerJoin(parties, eq(parties.id, sales.customerId))
+      .where(where)
+      .orderBy(desc(sales.date), desc(sales.number))
+      .limit(bounds.limit)
+      .offset(bounds.offset),
+    db
+      .select({
+        total: sql<string>`count(*)`,
+        postedTotal: sql<string>`coalesce(sum(case when ${sales.status} = 'posted' then ${sales.netTotal} else 0 end), 0)`,
+      })
+      .from(sales)
+      .where(where),
+  ])
 
   const supplierIds = Array.from(new Set(rows.map((r) => r.sale.supplierId).filter((v): v is string => Boolean(v))))
   const supplierNames = new Map<string, string>()
@@ -422,11 +489,16 @@ export async function listSales(
     for (const s of suppliers) supplierNames.set(s.id, s.name)
   }
 
-  return rows.map((r) => ({
-    ...r.sale,
-    customerName: r.customerName,
-    supplierName: r.sale.supplierId ? (supplierNames.get(r.sale.supplierId) ?? null) : null,
-  }))
+  const page = pageResult(
+    rows.map((r) => ({
+      ...r.sale,
+      customerName: r.customerName,
+      supplierName: r.sale.supplierId ? (supplierNames.get(r.sale.supplierId) ?? null) : null,
+    })),
+    Number(aggregates[0]?.total ?? 0),
+    bounds,
+  )
+  return { ...page, postedTotal: Number(aggregates[0]?.postedTotal ?? 0) }
 }
 
 export type SaleDetail = {
@@ -493,11 +565,41 @@ export async function getSaleDetail(orgId: string, saleId: string): Promise<Sale
   }
 }
 
+export type SaleJournal = {
+  entry: JournalEntry
+  lines: { debit: number; credit: number; memo: string | null; code: string; name: string }[]
+}
+
+/** سند دفتر کل متناظر با فروش (شفافیت حسابداری) — فقط اگر به همین مجموعه تعلق داشته باشد */
+export async function getSaleJournal(orgId: string, journalEntryId: string): Promise<SaleJournal | null> {
+  const entryRows = await db
+    .select({ entry: journalEntries })
+    .from(journalEntries)
+    .where(and(eq(journalEntries.orgId, orgId), eq(journalEntries.id, journalEntryId)))
+    .limit(1)
+  const entry = entryRows[0]?.entry
+  if (!entry) return null
+  const lines = await db
+    .select({
+      debit: journalLines.debit,
+      credit: journalLines.credit,
+      memo: journalLines.memo,
+      code: accounts.code,
+      name: accounts.name,
+    })
+    .from(journalLines)
+    .innerJoin(accounts, eq(accounts.id, journalLines.accountId))
+    .where(eq(journalLines.entryId, entry.id))
+    .orderBy(asc(journalLines.id))
+  return { entry, lines }
+}
+
 /**
  * ساخت (یا جایگزینی) لینک اشتراک عمومی صافی. توکن خام فقط یک بار به کاربر برمی‌گردد
  * و در دیتابیس هش SHA-256 آن ذخیره می‌شود؛ با ساخت لینک جدید، لینک قبلی باطل می‌شود.
  */
 export async function regenerateShareToken(ctx: SessionContext, saleId: string): Promise<string> {
+  assertPermission(ctx, 'sales.share')
   return db.transaction(async (tx) => {
     const rows = await tx
       .select({ id: sales.id, status: sales.status, number: sales.number })
@@ -509,7 +611,10 @@ export async function regenerateShareToken(ctx: SessionContext, saleId: string):
     if (sale.status !== 'posted') throw new ConflictError('فقط سند معتبر لینک اشتراک دارد.')
 
     const raw = randomBytes(24).toString('base64url')
-    await tx.update(sales).set({ shareToken: hashToken(raw) }).where(eq(sales.id, saleId))
+    await tx
+      .update(sales)
+      .set({ shareToken: hashToken(raw) })
+      .where(eq(sales.id, saleId))
     await writeAudit(tx, {
       orgId: ctx.orgId,
       userId: ctx.userId,
@@ -522,15 +627,69 @@ export async function regenerateShareToken(ctx: SessionContext, saleId: string):
   })
 }
 
+/** لغو لینک اشتراک عمومی (صفحهٔ عمومی از آن پس ۴۰۴ می‌دهد) */
+export async function revokeShareToken(ctx: SessionContext, saleId: string): Promise<void> {
+  assertPermission(ctx, 'sales.share')
+  await db.transaction(async (tx) => {
+    const rows = await tx
+      .select({ number: sales.number, shareToken: sales.shareToken })
+      .from(sales)
+      .where(and(eq(sales.orgId, ctx.orgId), eq(sales.id, saleId)))
+      .for('update')
+    const sale = rows[0]
+    if (!sale) throw new NotFoundError('سند فروش پیدا نشد.')
+    if (!sale.shareToken) return
+    await tx.update(sales).set({ shareToken: null }).where(eq(sales.id, saleId))
+    await writeAudit(tx, {
+      orgId: ctx.orgId,
+      userId: ctx.userId,
+      action: 'sale.share.revoke',
+      entityType: 'sale',
+      entityId: saleId,
+      summary: `لغو لینک اشتراک صافی شماره ${sale.number}`,
+    })
+  })
+}
+
+/** دادهٔ عمومی صافی: فقط فیلدهایی که مشتری باید ببیند — بدون کارمزد، مخارج، یادداشت و بهای تمام‌شده */
+export type PublicSale = {
+  sale: Pick<
+    Sale,
+    'id' | 'number' | 'date' | 'kind' | 'saleType' | 'mode' | 'subtotal' | 'rounding' | 'netTotal' | 'status'
+  >
+  customerName: string
+  customerPhone: string | null
+  customerAddress: string | null
+  items: Pick<
+    SaleItem,
+    'id' | 'description' | 'count' | 'grossWeightG' | 'tareWeightG' | 'netWeightG' | 'unitPrice' | 'lineTotal'
+  >[]
+  orgName: string
+  orgPhone: string | null
+  orgAddress: string | null
+  /** پانویس چاپ از تنظیمات مجموعه */
+  footer: string
+}
+
 /** خواندن عمومی صافی با توکن اشتراک (بدون احراز هویت) — توکن خام هرگز در دیتابیس ذخیره نمی‌شود */
-export async function getSharedSale(
-  token: string,
-): Promise<(SaleDetail & { orgName: string; orgPhone: string | null; orgAddress: string | null }) | null> {
-  if (!/^[A-Za-z0-9_-]{16,64}$/.test(token)) return null
+export async function getSharedSale(token: string): Promise<PublicSale | null> {
+  if (!TOKEN_RE.test(token)) return null
   const hash = hashToken(token)
   const rows = await db
     .select({
-      sale: sales,
+      orgId: sales.orgId,
+      sale: {
+        id: sales.id,
+        number: sales.number,
+        date: sales.date,
+        kind: sales.kind,
+        saleType: sales.saleType,
+        mode: sales.mode,
+        subtotal: sales.subtotal,
+        rounding: sales.rounding,
+        netTotal: sales.netTotal,
+        status: sales.status,
+      },
       customerName: parties.name,
       customerPhone: parties.phone,
       customerAddress: parties.address,
@@ -542,37 +701,43 @@ export async function getSharedSale(
   const row = rows[0]
   if (!row) return null
 
-  const orgRows = await db
-    .select({ name: organizations.name, phone: organizations.phone, address: organizations.address })
-    .from(organizations)
-    .where(eq(organizations.id, row.sale.orgId))
-    .limit(1)
-  const org = orgRows[0]
-
-  const [items, expenses, partners] = await Promise.all([
-    db.select().from(saleItems).where(eq(saleItems.saleId, row.sale.id)).orderBy(saleItems.sortOrder),
-    db.select().from(saleExpenses).where(eq(saleExpenses.saleId, row.sale.id)),
+  const [orgRows, items] = await Promise.all([
     db
-      .select({ partner: salePartners, partnerName: parties.name })
-      .from(salePartners)
-      .innerJoin(parties, eq(parties.id, salePartners.partnerId))
-      .where(eq(salePartners.saleId, row.sale.id)),
+      .select({
+        name: organizations.name,
+        phone: organizations.phone,
+        address: organizations.address,
+        settings: organizations.settings,
+      })
+      .from(organizations)
+      .where(eq(organizations.id, row.orgId))
+      .limit(1),
+    db
+      .select({
+        id: saleItems.id,
+        description: saleItems.description,
+        count: saleItems.count,
+        grossWeightG: saleItems.grossWeightG,
+        tareWeightG: saleItems.tareWeightG,
+        netWeightG: saleItems.netWeightG,
+        unitPrice: saleItems.unitPrice,
+        lineTotal: saleItems.lineTotal,
+      })
+      .from(saleItems)
+      .where(eq(saleItems.saleId, row.sale.id))
+      .orderBy(saleItems.sortOrder),
   ])
+  const org = orgRows[0]
 
   return {
     sale: row.sale,
     customerName: row.customerName,
     customerPhone: row.customerPhone,
     customerAddress: row.customerAddress,
-    supplierName: null,
-    supplierPhone: null,
-    supplierAddress: null,
-    lotTitle: null,
     items,
-    expenses,
-    partners: partners.map((p) => ({ ...p.partner, partnerName: p.partnerName })),
     orgName: org?.name ?? '',
     orgPhone: org?.phone ?? null,
     orgAddress: org?.address ?? null,
+    footer: (org?.settings as OrgSettings | null)?.printFooter ?? '',
   }
 }

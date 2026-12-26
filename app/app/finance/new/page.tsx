@@ -2,12 +2,7 @@ import Link from 'next/link'
 import { requirePagePermission } from '@/lib/auth-guards'
 import { listParties } from '@/lib/services/parties'
 import { listMoneyAccounts } from '@/lib/services/org'
-import {
-  CashEntryForm,
-  LoanForm,
-  SettlementForm,
-  TransferForm,
-} from '@/components/forms/finance-forms'
+import { CashEntryForm, LoanForm, SettlementForm, TransferForm } from '@/components/forms/finance-forms'
 import { PageHeader } from '@/components/ui'
 import { settlementKindLabels } from '@/lib/domain'
 
@@ -35,7 +30,11 @@ export default async function NewFinancePage({ searchParams }: { searchParams: S
 
   return (
     <div className="space-y-4">
-      <PageHeader title="سند مالی جدید" subtitle="دریافت، پرداخت، انتقال وجه، سود بانکی، حقوق و تسهیلات" back={{ href: '/app/finance', label: 'دریافت و پرداخت' }} />
+      <PageHeader
+        title="سند مالی جدید"
+        subtitle="دریافت، پرداخت، انتقال وجه، سود بانکی، حقوق و تسهیلات"
+        back={{ href: '/app/finance', label: 'دریافت و پرداخت' }}
+      />
 
       <div className="flex flex-wrap gap-1.5">
         {types.map((t) => (
@@ -54,7 +53,10 @@ export default async function NewFinancePage({ searchParams }: { searchParams: S
       <div className="card p-4">
         {type === 'settlement' ? (
           <>
-            <h2 className="mb-3 text-sm font-bold">{sp.kind === 'payment' ? settlementKindLabels.payment : settlementKindLabels.receipt} — نقد، چک یا کارت به کارت / ساتنا / پایا</h2>
+            <h2 className="mb-3 text-sm font-bold">
+              {sp.kind === 'payment' ? settlementKindLabels.payment : settlementKindLabels.receipt} — نقد، چک یا کارت به
+              کارت / ساتنا / پایا
+            </h2>
             <SettlementForm
               parties={parties.map((p) => ({ id: p.id, name: p.name, kind: p.kind }))}
               accounts={accountOptions}

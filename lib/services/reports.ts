@@ -1,16 +1,16 @@
 import 'server-only'
 import { and, desc, eq, gte, lte, sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
-import {
-  accounts,
-  cheques,
-  journalEntries,
-  journalLines,
-  parties,
-  sales,
-  type Account,
-} from '@/lib/db/schema'
+import { accounts, cheques, journalEntries, journalLines, parties, sales, type Account } from '@/lib/db/schema'
 import type { AccountType } from '@/lib/domain'
+import {
+  addDaysISO,
+  currentJalaliMonthRange,
+  jalaliMonthLabel,
+  lastJalaliMonthsRange,
+  startOfJalaliMonth,
+  todayISO,
+} from '@/lib/dates'
 import { naturalBalance } from '@/lib/accounting/ledger'
 
 /* ────────────────────────── ماندهٔ حساب‌ها ────────────────────────── */
@@ -24,11 +24,7 @@ export type AccountBalance = {
 
 /** ماندهٔ طبیعی همهٔ حساب‌ها تا تاریخ مشخص (یا کل دوره) */
 export async function getAccountBalances(orgId: string, to?: string): Promise<AccountBalance[]> {
-  const accRows = await db
-    .select()
-    .from(accounts)
-    .where(eq(accounts.orgId, orgId))
-    .orderBy(accounts.code)
+  const accRows = await db.select().from(accounts).where(eq(accounts.orgId, orgId)).orderBy(accounts.code)
 
   const conditions = [eq(journalLines.orgId, orgId)]
   if (to) conditions.push(sql`${journalEntries.date} <= ${to}`)
@@ -82,19 +78,22 @@ export type DashboardData = {
   }[]
 }
 
-export async function getDashboard(orgId: string, today: string, monthStart: string): Promise<DashboardData> {
+/** داشبورد: بازه‌ها بر اساس ماه و سال شمسی‌اند و همه‌جا «امروز» به وقت تهران است */
+export async function getDashboard(orgId: string): Promise<DashboardData> {
+  const today = todayISO()
+  const month = currentJalaliMonthRange()
   const balances = await getAccountBalances(orgId)
 
   const [salesAgg] = await db
     .select({
       todayTotal: sql<string>`coalesce(sum(case when ${sales.date} = ${today} and ${sales.status} = 'posted' then ${sales.netTotal} else 0 end), 0)`,
       todayCount: sql<string>`coalesce(sum(case when ${sales.date} = ${today} and ${sales.status} = 'posted' then 1 else 0 end), 0)`,
-      monthTotal: sql<string>`coalesce(sum(case when ${sales.date} >= ${monthStart} and ${sales.status} = 'posted' then ${sales.netTotal} else 0 end), 0)`,
+      monthTotal: sql<string>`coalesce(sum(case when ${sales.date} >= ${month.from} and ${sales.date} <= ${today} and ${sales.status} = 'posted' then ${sales.netTotal} else 0 end), 0)`,
     })
     .from(sales)
     .where(eq(sales.orgId, orgId))
 
-  const dueSoonTo = new Date(Date.parse(today + 'T00:00:00Z') + 7 * 86400000).toISOString().slice(0, 10)
+  const dueSoonTo = addDaysISO(today, 7)
   const [dueAgg] = await db
     .select({
       count: sql<string>`count(*)`,
@@ -110,15 +109,27 @@ export async function getDashboard(orgId: string, today: string, monthStart: str
       ),
     )
 
-  const monthlyRows = await db
-    .select({
-      month: sql<string>`date_format(${sales.date}, '%Y-%m')`,
-      total: sql<string>`coalesce(sum(${sales.netTotal}), 0)`,
-    })
+  // نمودار ماهانه: جمع فروش روزانهٔ ۶ ماه شمسی اخیر، گروه‌بندی‌شده بر اساس ماه شمسی
+  const chartRange = lastJalaliMonthsRange(6)
+  const dailyRows = await db
+    .select({ date: sales.date, total: sql<string>`coalesce(sum(${sales.netTotal}), 0)` })
     .from(sales)
-    .where(and(eq(sales.orgId, orgId), eq(sales.status, 'posted'), gte(sales.date, sql`date_sub(${today}, interval 5 month)`)))
-    .groupBy(sql`date_format(${sales.date}, '%Y-%m')`)
-    .orderBy(sql`date_format(${sales.date}, '%Y-%m')`)
+    .where(
+      and(eq(sales.orgId, orgId), eq(sales.status, 'posted'), gte(sales.date, chartRange.from), lte(sales.date, today)),
+    )
+    .groupBy(sales.date)
+  const byMonth = new Map<string, number>()
+  for (const row of dailyRows) {
+    const label = jalaliMonthLabel(row.date)
+    byMonth.set(label, (byMonth.get(label) ?? 0) + Number(row.total))
+  }
+  const monthLabels: string[] = []
+  let cursor = startOfJalaliMonth(today)
+  monthLabels.push(jalaliMonthLabel(cursor))
+  for (let i = 1; i < 6; i++) {
+    cursor = startOfJalaliMonth(addDaysISO(cursor, -1))
+    monthLabels.unshift(jalaliMonthLabel(cursor))
+  }
 
   const recent = await db
     .select({
@@ -148,7 +159,7 @@ export async function getDashboard(orgId: string, today: string, monthStart: str
     bankTotal: sumBySubtypes(balances, ['bank']),
     chequesInHandTotal: sumBySubtypes(balances, ['cheques_in_hand', 'cheques_in_collection']),
     chequesDueSoon: { count: Number(dueAgg?.count ?? 0), total: Number(dueAgg?.total ?? 0) },
-    monthly: monthlyRows.map((m) => ({ month: m.month, total: Number(m.total) })),
+    monthly: monthLabels.map((label) => ({ month: label, total: byMonth.get(label) ?? 0 })),
     recentSales: recent,
   }
 }
@@ -216,14 +227,11 @@ export async function getBalanceSheet(orgId: string, to: string): Promise<Balanc
   const equity = pick('equity')
   const income = pick('income')
   const expenses = pick('expense')
-  const profit =
-    income.reduce((s, i) => s + i.amount, 0) - expenses.reduce((s, e) => s + e.amount, 0)
+  const profit = income.reduce((s, i) => s + i.amount, 0) - expenses.reduce((s, e) => s + e.amount, 0)
 
   const totalAssets = assets.reduce((s, a) => s + a.amount, 0)
   const totalLiabilitiesAndEquity =
-    liabilities.reduce((s, a) => s + a.amount, 0) +
-    equity.reduce((s, a) => s + a.amount, 0) +
-    profit
+    liabilities.reduce((s, a) => s + a.amount, 0) + equity.reduce((s, a) => s + a.amount, 0) + profit
 
   return { to, assets, liabilities, equity, profit, totalAssets, totalLiabilitiesAndEquity }
 }
@@ -283,9 +291,7 @@ export async function getDailyReport(orgId: string, date: string): Promise<Daily
     .from(journalLines)
     .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
     .innerJoin(accounts, eq(accounts.id, journalLines.accountId))
-    .where(
-      and(eq(journalLines.orgId, orgId), eq(journalEntries.date, date), eq(accounts.isMoney, true)),
-    )
+    .where(and(eq(journalLines.orgId, orgId), eq(journalEntries.date, date), eq(accounts.isMoney, true)))
 
   const expenseLines = await db
     .select({
@@ -349,13 +355,7 @@ export async function getCashReport(orgId: string, from: string, to: string): Pr
     })
     .from(journalLines)
     .innerJoin(journalEntries, eq(journalEntries.id, journalLines.entryId))
-    .where(
-      and(
-        eq(journalLines.orgId, orgId),
-        gte(journalEntries.date, from),
-        lte(journalEntries.date, to),
-      ),
-    )
+    .where(and(eq(journalLines.orgId, orgId), gte(journalEntries.date, from), lte(journalEntries.date, to)))
     .groupBy(journalLines.accountId)
   const flow = new Map(rows.map((r) => [r.accountId, { debit: Number(r.debit), credit: Number(r.credit) }]))
 
@@ -380,7 +380,10 @@ export async function getCashReport(orgId: string, from: string, to: string): Pr
 export type PartyBalanceRow = { id: string; name: string; phone: string | null; balance: number }
 
 /** ماندهٔ طرف‌حساب‌ها به تفکیک نوع. balance همیشه «طلب ما» مثبت است */
-export async function getPartyBalances(orgId: string, kind: 'customer' | 'supplier' | 'partner' | 'employee' | 'other'): Promise<PartyBalanceRow[]> {
+export async function getPartyBalances(
+  orgId: string,
+  kind: 'customer' | 'supplier' | 'partner' | 'employee' | 'other',
+): Promise<PartyBalanceRow[]> {
   const rows = await db
     .select({
       id: parties.id,

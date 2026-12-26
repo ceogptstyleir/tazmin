@@ -1,5 +1,5 @@
 import 'server-only'
-import { and, desc, eq, gte, lte } from 'drizzle-orm'
+import { and, desc, eq, gte, lte, sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import {
   parties,
@@ -16,11 +16,22 @@ import {
 import type { SessionContext } from '@/lib/auth-guards'
 import { writeAudit } from '@/lib/audit'
 import { ConflictError, NotFoundError, ValidationError } from '@/lib/errors'
-import { getOrgSettings, insertCheque, parseInput, requireMoneyAccount, requireParty } from '@/lib/services/common'
-import { loadChart, nextDocumentNumber, postJournalEntry, reverseJournalEntry } from '@/lib/accounting/ledger'
+import {
+  cancelCheques,
+  expenseChequeIds,
+  getOrgSettings,
+  insertCheque,
+  parseInput,
+  requireMoneyAccount,
+  requireOwnedProducts,
+  requireParty,
+} from '@/lib/services/common'
+import { loadChart, nextDocumentNumber, postJournalEntry, reverseDocument } from '@/lib/accounting/ledger'
 import { purchasePosting } from '@/lib/accounting/postings'
 import { CalcError, computePartnerShares, computePurchaseLines } from '@/lib/accounting/sale-calc'
 import { createPurchaseSchema, type CreatePurchaseInput } from '@/lib/validation/schemas'
+import { pageBounds, pageResult, type PageInput, type PageResult } from '@/lib/pagination'
+import { assertPermission } from '@/lib/auth-guards'
 
 function calc<T>(fn: () => T): T {
   try {
@@ -31,16 +42,26 @@ function calc<T>(fn: () => T): T {
   }
 }
 
-export async function createPurchase(
-  ctx: SessionContext,
-  rawInput: unknown,
-): Promise<{ id: string; number: number }> {
+function cleanReason(reason: unknown): string {
+  if (typeof reason !== 'string') throw new ValidationError('دلیل ابطال را بنویسید.')
+  const cleaned = reason.trim()
+  if (cleaned.length < 3 || cleaned.length > 255) throw new ValidationError('دلیل ابطال را بنویسید (حداقل ۳ کاراکتر).')
+  return cleaned
+}
+
+export async function createPurchase(ctx: SessionContext, rawInput: unknown): Promise<{ id: string; number: number }> {
+  assertPermission(ctx, 'purchases.create')
   const input = parseInput(createPurchaseSchema, rawInput) as CreatePurchaseInput
 
   return db.transaction(async (tx) => {
     await getOrgSettings(tx, ctx.orgId)
     const chart = await loadChart(tx, ctx.orgId)
     const supplier = await requireParty(tx, ctx.orgId, input.supplierId, ['supplier'])
+    await requireOwnedProducts(
+      tx,
+      ctx.orgId,
+      input.items.map((i) => i.productId),
+    )
 
     const computed = calc(() =>
       computePurchaseLines(
@@ -210,9 +231,10 @@ export async function createPurchase(
   })
 }
 
-export async function voidPurchase(ctx: SessionContext, purchaseId: string, reason: string): Promise<void> {
-  const cleanReason = reason.trim()
-  if (cleanReason.length < 3) throw new ValidationError('دلیل ابطال را بنویسید.')
+/** ابطال سند خرید: سند معکوس در دفتر (تاریخ امروز به وقت تهران) + بستن بار سردخانه + ابطال چک‌های مخارج */
+export async function voidPurchase(ctx: SessionContext, purchaseId: string, reason: unknown): Promise<void> {
+  assertPermission(ctx, 'purchases.void')
+  const cleanReasonValue = cleanReason(reason)
 
   await db.transaction(async (tx) => {
     const rows = await tx
@@ -223,7 +245,6 @@ export async function voidPurchase(ctx: SessionContext, purchaseId: string, reas
     const purchase = rows[0]
     if (!purchase) throw new NotFoundError('سند خرید پیدا نشد.')
     if (purchase.status === 'void') throw new ConflictError('این سند قبلاً ابطال شده است.')
-    if (purchase.locked) throw new ConflictError('سند قفل است و قابل ابطال نیست.')
     if (!purchase.journalEntryId) throw new ConflictError('سند دفتر کل یافت نشد.')
 
     if (purchase.kind === 'storage') {
@@ -244,12 +265,20 @@ export async function voidPurchase(ctx: SessionContext, purchaseId: string, reas
       }
     }
 
-    const voidEntryId = await reverseJournalEntry(tx, {
+    const voidEntryId = await reverseDocument(tx, {
       orgId: ctx.orgId,
       userId: ctx.userId,
       entryId: purchase.journalEntryId,
-      date: new Date().toISOString().slice(0, 10),
-      description: `ابطال سند خرید شماره ${purchase.number} — ${cleanReason}`,
+      originalDate: purchase.date,
+      description: `ابطال سند خرید شماره ${purchase.number} — ${cleanReasonValue}`,
+    })
+
+    await cancelCheques(tx, {
+      orgId: ctx.orgId,
+      userId: ctx.userId,
+      chequeIds: await expenseChequeIds(tx, 'purchase', purchase.id, ctx.orgId),
+      journalEntryId: voidEntryId,
+      note: `ابطال سند خرید شماره ${purchase.number}`,
     })
 
     await tx
@@ -263,31 +292,52 @@ export async function voidPurchase(ctx: SessionContext, purchaseId: string, reas
       action: 'purchase.void',
       entityType: 'purchase',
       entityId: purchase.id,
-      summary: `ابطال خرید شماره ${purchase.number} — ${cleanReason}`,
+      summary: `ابطال خرید شماره ${purchase.number} — ${cleanReasonValue}`,
     })
   })
 }
 
 export type PurchaseListRow = Purchase & { supplierName: string }
 
+export type PurchaseListResult = PageResult<PurchaseListRow> & { postedTotal: number }
+
 export async function listPurchases(
   orgId: string,
-  filters: { from?: string; to?: string; kind?: Purchase['kind']; limit?: number } = {},
-): Promise<PurchaseListRow[]> {
+  filters: { from?: string; to?: string; kind?: Purchase['kind'] } & PageInput = {},
+): Promise<PurchaseListResult> {
   const conditions = [eq(purchases.orgId, orgId)]
   if (filters.from) conditions.push(gte(purchases.date, filters.from))
   if (filters.to) conditions.push(lte(purchases.date, filters.to))
   if (filters.kind) conditions.push(eq(purchases.kind, filters.kind))
+  const where = and(...conditions)
+  const bounds = pageBounds(filters)
 
-  const rows = await db
-    .select({ purchase: purchases, supplierName: parties.name })
-    .from(purchases)
-    .innerJoin(parties, eq(parties.id, purchases.supplierId))
-    .where(and(...conditions))
-    .orderBy(desc(purchases.date), desc(purchases.number))
-    .limit(filters.limit ?? 100)
+  const [rows, aggregates] = await Promise.all([
+    db
+      .select({ purchase: purchases, supplierName: parties.name })
+      .from(purchases)
+      .innerJoin(parties, eq(parties.id, purchases.supplierId))
+      .where(where)
+      .orderBy(desc(purchases.date), desc(purchases.number))
+      .limit(bounds.limit)
+      .offset(bounds.offset),
+    db
+      .select({
+        total: sql<string>`count(*)`,
+        postedTotal: sql<string>`coalesce(sum(case when ${purchases.status} = 'posted' then ${purchases.total} else 0 end), 0)`,
+      })
+      .from(purchases)
+      .where(where),
+  ])
 
-  return rows.map((r) => ({ ...r.purchase, supplierName: r.supplierName }))
+  return {
+    ...pageResult(
+      rows.map((r) => ({ ...r.purchase, supplierName: r.supplierName })),
+      Number(aggregates[0]?.total ?? 0),
+      bounds,
+    ),
+    postedTotal: Number(aggregates[0]?.postedTotal ?? 0),
+  }
 }
 
 export type PurchaseDetail = {

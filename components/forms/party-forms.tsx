@@ -5,7 +5,14 @@ import { useState, useTransition } from 'react'
 import { createPartyAction, updatePartyAction } from '@/app/actions/parties'
 import { createProductAction, updateProductAction } from '@/app/actions/parties'
 import { ErrorBox, SuccessBox } from '@/components/ui'
-import { partyKindLabels, partyKinds, productUnitLabels, productUnits, type PartyKind, type ProductUnit } from '@/lib/domain'
+import {
+  partyKindLabels,
+  partyKinds,
+  productUnitLabels,
+  productUnits,
+  type PartyKind,
+  type ProductUnit,
+} from '@/lib/domain'
 import { parseIntegerInput, parsePercentToBps } from '@/lib/money'
 import type { PartyInput, ProductInput } from '@/lib/validation/schemas'
 
@@ -21,9 +28,11 @@ type PartyFormProps = {
   }
   compact?: boolean
   onSuccess?: () => void
+  /** ثبت ماندهٔ اولیه یک سند دفتر کل است و به مجوز «ثبت اسناد مالی» نیاز دارد */
+  canPostOpeningBalance?: boolean
 }
 
-export function PartyForm({ party, compact, onSuccess }: PartyFormProps) {
+export function PartyForm({ party, compact, onSuccess, canPostOpeningBalance = true }: PartyFormProps) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
@@ -100,20 +109,46 @@ export function PartyForm({ party, compact, onSuccess }: PartyFormProps) {
         </label>
         <label className="block">
           <span className="field-label">نام</span>
-          <input value={name} onChange={(e) => setName(e.target.value)} required className="field-input" placeholder="نام مشتری / فروشنده / شریک" />
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            required
+            className="field-input"
+            placeholder="نام مشتری / فروشنده / شریک"
+          />
         </label>
         <label className="block">
           <span className="field-label">شماره تماس</span>
-          <input value={phone} onChange={(e) => setPhone(e.target.value)} className="field-input" dir="ltr" inputMode="tel" placeholder="0912…" />
+          <input
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            className="field-input"
+            dir="ltr"
+            inputMode="tel"
+            placeholder="0912…"
+          />
         </label>
         <label className="block">
           <span className="field-label">کد ملی / شناسه</span>
-          <input value={nationalId} onChange={(e) => setNationalId(e.target.value)} className="field-input" dir="ltr" inputMode="numeric" />
+          <input
+            value={nationalId}
+            onChange={(e) => setNationalId(e.target.value)}
+            className="field-input"
+            dir="ltr"
+            inputMode="numeric"
+          />
         </label>
-        {!party ? (
+        {!party && canPostOpeningBalance ? (
           <label className="block sm:col-span-2">
             <span className="field-label">ماندهٔ اولیه (ریال)</span>
-            <input value={opening} onChange={(e) => setOpening(e.target.value)} className="field-input" dir="ltr" inputMode="numeric" placeholder="۰" />
+            <input
+              value={opening}
+              onChange={(e) => setOpening(e.target.value)}
+              className="field-input"
+              dir="ltr"
+              inputMode="numeric"
+              placeholder="۰"
+            />
             <span className="mt-1 block text-[11px] text-[var(--muted-foreground)]">
               مثبت = طرف‌حساب به شما بدهکار است؛ منفی = شما به او بدهکارید. با علامت منفی وارد کنید.
             </span>
@@ -195,7 +230,13 @@ export function ProductForm({ product }: ProductFormProps) {
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block sm:col-span-2">
           <span className="field-label">نام کالا</span>
-          <input value={name} onChange={(e) => setName(e.target.value)} required className="field-input" placeholder="مثلاً: سیب گلاب" />
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            required
+            className="field-input"
+            placeholder="مثلاً: سیب گلاب"
+          />
         </label>
         <label className="block">
           <span className="field-label">واحد</span>
@@ -209,11 +250,25 @@ export function ProductForm({ product }: ProductFormProps) {
         </label>
         <label className="block">
           <span className="field-label">کارمزد پیش‌فرض (٪)</span>
-          <input value={commission} onChange={(e) => setCommission(e.target.value)} className="field-input" dir="ltr" inputMode="decimal" placeholder="۵" />
+          <input
+            value={commission}
+            onChange={(e) => setCommission(e.target.value)}
+            className="field-input"
+            dir="ltr"
+            inputMode="decimal"
+            placeholder="۵"
+          />
         </label>
         <label className="block sm:col-span-2">
           <span className="field-label">دستمزد کارگری پیش‌فرض هر کیلوگرم (ریال)</span>
-          <input value={labor} onChange={(e) => setLabor(e.target.value)} className="field-input" dir="ltr" inputMode="numeric" placeholder="۰" />
+          <input
+            value={labor}
+            onChange={(e) => setLabor(e.target.value)}
+            className="field-input"
+            dir="ltr"
+            inputMode="numeric"
+            placeholder="۰"
+          />
         </label>
       </div>
       <button type="submit" disabled={pending} className="btn-primary w-full sm:w-auto">

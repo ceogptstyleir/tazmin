@@ -24,7 +24,10 @@ export default async function ProductsPage() {
       ) : null}
 
       {products.length === 0 ? (
-        <EmptyState title="کالایی ثبت نشده است" description="کالاها فقط برای پرکردن سریع‌تر ردیف‌های فروش و خرید استفاده می‌شوند؛ ثبت آن‌ها اختیاری است." />
+        <EmptyState
+          title="کالایی ثبت نشده است"
+          description="کالاها فقط برای پرکردن سریع‌تر ردیف‌های فروش و خرید استفاده می‌شوند؛ ثبت آن‌ها اختیاری است."
+        />
       ) : (
         <div className="card divide-y divide-[var(--border)]">
           {products.map((p) => (

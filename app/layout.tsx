@@ -35,6 +35,12 @@ export const viewport: Viewport = {
   viewportFit: 'cover',
 }
 
+/*
+ * CSP با nonce یکتا برای هر درخواست در proxy.ts صادر می‌شود؛ صفحهٔ از پیش رندرشده (استاتیک) nonce کهنه
+ * خواهد داشت، بنابراین همهٔ صفحات پویا رندر می‌شوند. این برنامه به‌هرحال مبتنی بر سشن است.
+ */
+export const dynamic = 'force-dynamic'
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="fa" dir="rtl" className={`${iransans.variable}`} suppressHydrationWarning>

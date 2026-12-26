@@ -1,18 +1,17 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { and, asc, eq } from 'drizzle-orm'
 import { requirePagePermission, hasPermission } from '@/lib/auth-guards'
-import { getSaleDetail } from '@/lib/services/sales'
-import { getOrg } from '@/lib/services/common'
-import { db } from '@/lib/db'
-import { accounts, journalEntries, journalLines } from '@/lib/db/schema'
+import { getSaleDetail, getSaleJournal } from '@/lib/services/sales'
+import { getOrgById } from '@/lib/services/common'
 import { SaleInvoice, type SaleInvoiceCopy } from '@/components/invoice/sale-invoice'
 import { CopySwitcher } from '@/components/invoice/copy-switcher'
 import { PrintButton } from '@/components/print-button'
 import { ShareButton, VoidForm } from '@/components/forms/finance-forms'
+import { voidSaleAction } from '@/app/actions/sales'
 import { PageHeader, SectionTitle, Badge } from '@/components/ui'
 import { formatJalaliDateTime } from '@/lib/dates'
 import { formatBps, formatRial, toPersianDigits } from '@/lib/money'
+import { canSeePartnerAmounts, canSeeSaleJournal } from '@/lib/domain'
 
 export const metadata = { title: 'سند فروش' }
 
@@ -26,33 +25,18 @@ export default async function SaleDetailPage({ params, searchParams }: { params:
   const detail = await getSaleDetail(ctx.orgId, id)
   if (!detail) notFound()
 
-  const org = await getOrg(db, ctx.orgId)
+  const org = await getOrgById(ctx.orgId)
   const isCommission = detail.sale.kind === 'commission'
   const copy: SaleInvoiceCopy = isCommission && copyParam === 'seller' ? 'seller' : 'customer'
 
-  // سند دفتر کل متناظر (شفافیت حسابداری)
-  const entryRows = detail.sale.journalEntryId
-    ? await db
-        .select({ entry: journalEntries })
-        .from(journalEntries)
-        .where(and(eq(journalEntries.orgId, ctx.orgId), eq(journalEntries.id, detail.sale.journalEntryId)))
-        .limit(1)
-    : []
-  const entry = entryRows[0]?.entry
-  const lines = entry
-    ? await db
-        .select({
-          debit: journalLines.debit,
-          credit: journalLines.credit,
-          memo: journalLines.memo,
-          code: accounts.code,
-          name: accounts.name,
-        })
-        .from(journalLines)
-        .innerJoin(accounts, eq(accounts.id, journalLines.accountId))
-        .where(eq(journalLines.entryId, entry.id))
-        .orderBy(asc(journalLines.id))
-    : []
+  // سند دفتر کل متناظر (شفافیت حسابداری) — فقط برای دارندگان مجوز «خوانده» می‌شود؛
+  // در فروش خرید‌وفروش/سردخانه ردیف بهای تمام‌شده و سود شرکا را دارد.
+  const canSeeJournal = canSeeSaleJournal(ctx.permissions, detail.sale.kind)
+  const journal =
+    detail.sale.journalEntryId && canSeeJournal ? await getSaleJournal(ctx.orgId, detail.sale.journalEntryId) : null
+  // مبلغ سهم شریک از سود محاسبه می‌شود؛ بدون مجوز فقط نام و درصد شریک نشان داده می‌شود
+  const showPartnerAmounts = canSeePartnerAmounts(ctx.permissions, detail.sale.kind)
+  const canShare = hasPermission(ctx, 'sales.share')
 
   return (
     <div className="space-y-5">
@@ -64,9 +48,11 @@ export default async function SaleDetailPage({ params, searchParams }: { params:
           action={
             <div className="flex flex-wrap items-center gap-2">
               <PrintButton label="چاپ فاکتور" />
-              {detail.sale.status === 'posted' ? <ShareButton saleId={detail.sale.id} /> : null}
+              {detail.sale.status === 'posted' && canShare ? (
+                <ShareButton saleId={detail.sale.id} shared={Boolean(detail.sale.shareToken)} />
+              ) : null}
               {detail.sale.status === 'posted' && hasPermission(ctx, 'sales.void') ? (
-                <VoidForm kind="sale" id={detail.sale.id} />
+                <VoidForm action={voidSaleAction} id={detail.sale.id} />
               ) : null}
             </div>
           }
@@ -116,13 +102,22 @@ export default async function SaleDetailPage({ params, searchParams }: { params:
           <span className="font-bold">شرکای این سند (اطلاعات داخلی — در فاکتور چاپ نمی‌شود): </span>
           <span className="text-[var(--muted-foreground)]">
             {detail.partners
-              .map((p) => `${p.partnerName} (${formatBps(p.shareBps)} — ${formatRial(p.shareAmount)})`)
+              .map((p) =>
+                showPartnerAmounts
+                  ? `${p.partnerName} (${formatBps(p.shareBps)} — ${formatRial(p.shareAmount)})`
+                  : `${p.partnerName} (${formatBps(p.shareBps)})`,
+              )
               .join(' · ')}
           </span>
+          {showPartnerAmounts ? null : (
+            <span className="text-[var(--muted-foreground)]">
+              — مبلغ سهم هر شریک بر پایهٔ بهای تمام‌شدهٔ بار محاسبه می‌شود و فقط دارندگان مجوز آن را می‌بینند.
+            </span>
+          )}
         </div>
       ) : null}
 
-      {entry ? (
+      {journal ? (
         <div className="no-print">
           <SectionTitle
             extra={
@@ -131,7 +126,7 @@ export default async function SaleDetailPage({ params, searchParams }: { params:
               </Link>
             }
           >
-            سند دفتر کل #{toPersianDigits(entry.number)} — {entry.description}
+            سند دفتر کل #{toPersianDigits(journal.entry.number)} — {journal.entry.description}
           </SectionTitle>
           <div className="table-wrap">
             <table className="table-base">
@@ -145,7 +140,7 @@ export default async function SaleDetailPage({ params, searchParams }: { params:
                 </tr>
               </thead>
               <tbody>
-                {lines.map((l, idx) => (
+                {journal.lines.map((l, idx) => (
                   <tr key={idx}>
                     <td className="text-xs text-[var(--muted-foreground)]" dir="ltr">
                       {l.code}

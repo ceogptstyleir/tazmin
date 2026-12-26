@@ -1,8 +1,6 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { getSharedSale } from '@/lib/services/sales'
-import { getOrgSettings } from '@/lib/services/common'
-import { db } from '@/lib/db'
 import { SaleInvoice } from '@/components/invoice/sale-invoice'
 import { PrintButton } from '@/components/print-button'
 
@@ -13,18 +11,19 @@ export const metadata: Metadata = {
 
 type Params = Promise<{ token: string }>
 
-/** صفحهٔ عمومی صافی با لینک اشتراک — بدون نیاز به ورود، فقط خواندنی */
+/**
+ * صفحهٔ عمومی سند با لینک اشتراک — بدون نیاز به ورود، فقط خواندنی.
+ * کارمزد، دستمزد، مخارج و یادداشت داخلی اصلاً از دیتابیس خوانده نمی‌شوند؛ نه اینکه فقط با CSS پنهان شده باشند.
+ */
 export default async function SharedSalePage({ params }: { params: Params }) {
   const { token } = await params
   const data = await getSharedSale(token)
   if (!data) notFound()
 
-  const settings = await getOrgSettings(db, data.sale.orgId)
-
   return (
     <div className="min-h-dvh bg-[radial-gradient(circle_at_top,#e7f2ef_0%,#f6f6f2_55%)] px-3 py-6 sm:px-6">
       <div className="no-print mx-auto mb-4 flex max-w-[860px] items-center justify-between gap-2">
-        <span className="text-xs text-[var(--muted-foreground)]">نمای عمومی صافی — فقط خواندنی</span>
+        <span className="text-xs text-[var(--muted-foreground)]">نمای اشتراک‌شدهٔ سند — فقط خواندنی</span>
         <PrintButton label="چاپ / ذخیرهٔ PDF" />
       </div>
       <SaleInvoice
@@ -33,19 +32,16 @@ export default async function SharedSalePage({ params }: { params: Params }) {
           customerName: data.customerName,
           customerPhone: data.customerPhone,
           customerAddress: data.customerAddress,
-          supplierName: null,
-          lotTitle: null,
           items: data.items,
-          expenses: data.expenses,
           orgName: data.orgName,
           orgPhone: data.orgPhone,
           orgAddress: data.orgAddress,
-          footer: settings.printFooter,
-          copy: 'customer',
+          footer: data.footer,
+          publicView: true,
         }}
       />
       <p className="no-print mx-auto mt-4 max-w-[860px] text-center text-[11px] text-[var(--muted-foreground)]">
-        این صفحه فقط برای مشاهده و چاپ صافی است؛ اطلاعات داخلی مجموعه در آن نمایش داده نمی‌شود.
+        این صفحه فقط برای مشاهده و چاپ سند است؛ اطلاعات داخلی مجموعه در آن نمایش داده نمی‌شود.
       </p>
     </div>
   )

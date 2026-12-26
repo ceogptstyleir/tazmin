@@ -10,7 +10,14 @@ import {
   createSettlement,
   createTransfer,
   payLoanInstallment,
+  undoChequeEvent,
+  undoInstallmentPayment,
+  voidCashEntry,
+  voidLoan,
+  voidSettlement,
+  voidTransfer,
 } from '@/lib/services/finance'
+import { throttle } from '@/lib/throttle'
 
 function refresh() {
   revalidatePath('/app')
@@ -19,9 +26,7 @@ function refresh() {
   revalidatePath('/app/reports')
 }
 
-export async function createSettlementAction(
-  input: unknown,
-): Promise<ActionResult<{ id: string; number: number }>> {
+export async function createSettlementAction(input: unknown): Promise<ActionResult<{ id: string; number: number }>> {
   return runAction(async () => {
     const ctx = await requirePermission('finance.create')
     const result = await createSettlement(ctx, input)
@@ -66,13 +71,72 @@ export async function payInstallmentAction(installmentId: string, input: unknown
   })
 }
 
-export async function changeChequeStatusAction(
-  chequeId: string,
-  input: unknown,
-): Promise<ActionResult<undefined>> {
+export async function changeChequeStatusAction(chequeId: string, input: unknown): Promise<ActionResult<undefined>> {
   return runAction(async () => {
     const ctx = await requirePermission('cheques.manage')
     await changeChequeStatus(ctx, chequeId, input)
+    refresh()
+    return undefined
+  })
+}
+
+/* ────────────────────────── ابطال و برگرداندن (سند معکوس) ────────────────────────── */
+
+async function voidContext(permission: 'finance.void' | 'cheques.manage') {
+  const ctx = await requirePermission(permission)
+  throttle(`void:${ctx.userId}`, 60, 3600)
+  return ctx
+}
+
+export async function voidSettlementAction(id: string, reason: string): Promise<ActionResult<undefined>> {
+  return runAction(async () => {
+    const ctx = await voidContext('finance.void')
+    await voidSettlement(ctx, id, reason)
+    refresh()
+    return undefined
+  })
+}
+
+export async function voidTransferAction(id: string, reason: string): Promise<ActionResult<undefined>> {
+  return runAction(async () => {
+    const ctx = await voidContext('finance.void')
+    await voidTransfer(ctx, id, reason)
+    refresh()
+    return undefined
+  })
+}
+
+export async function voidCashEntryAction(id: string, reason: string): Promise<ActionResult<undefined>> {
+  return runAction(async () => {
+    const ctx = await voidContext('finance.void')
+    await voidCashEntry(ctx, id, reason)
+    refresh()
+    return undefined
+  })
+}
+
+export async function voidLoanAction(id: string, reason: string): Promise<ActionResult<undefined>> {
+  return runAction(async () => {
+    const ctx = await voidContext('finance.void')
+    await voidLoan(ctx, id, reason)
+    refresh()
+    return undefined
+  })
+}
+
+export async function undoInstallmentAction(id: string, reason: string): Promise<ActionResult<undefined>> {
+  return runAction(async () => {
+    const ctx = await voidContext('finance.void')
+    await undoInstallmentPayment(ctx, id, reason)
+    refresh()
+    return undefined
+  })
+}
+
+export async function undoChequeEventAction(id: string, reason: string): Promise<ActionResult<undefined>> {
+  return runAction(async () => {
+    const ctx = await voidContext('cheques.manage')
+    await undoChequeEvent(ctx, id, reason)
     refresh()
     return undefined
   })

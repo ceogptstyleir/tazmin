@@ -68,10 +68,34 @@ export function PurchaseInvoice({ data }: { data: PurchaseInvoiceData }) {
       <span key="d" className="font-bold text-[#13201c]">
         {item.description}
       </span>,
-      ...(showCount ? [<span key="c" className="tabular-nums">{item.count > 0 ? toPersianDigits(item.count) : '—'}</span>] : []),
-      ...(showGross ? [<span key="g" className="tabular-nums text-[#42524e]">{item.grossWeightG > 0 ? formatKg(item.grossWeightG) : '—'}</span>] : []),
-      ...(showTare ? [<span key="t" className="tabular-nums text-[#42524e]">{item.tareWeightG > 0 ? formatKg(item.tareWeightG) : '—'}</span>] : []),
-      ...(showNet ? [<span key="n" className="font-semibold tabular-nums">{item.netWeightG > 0 ? formatKg(item.netWeightG) : '—'}</span>] : []),
+      ...(showCount
+        ? [
+            <span key="c" className="tabular-nums">
+              {item.count > 0 ? toPersianDigits(item.count) : '—'}
+            </span>,
+          ]
+        : []),
+      ...(showGross
+        ? [
+            <span key="g" className="tabular-nums text-[#42524e]">
+              {item.grossWeightG > 0 ? formatKg(item.grossWeightG) : '—'}
+            </span>,
+          ]
+        : []),
+      ...(showTare
+        ? [
+            <span key="t" className="tabular-nums text-[#42524e]">
+              {item.tareWeightG > 0 ? formatKg(item.tareWeightG) : '—'}
+            </span>,
+          ]
+        : []),
+      ...(showNet
+        ? [
+            <span key="n" className="font-semibold tabular-nums">
+              {item.netWeightG > 0 ? formatKg(item.netWeightG) : '—'}
+            </span>,
+          ]
+        : []),
       <span key="p" className="tabular-nums text-[#42524e]">
         {formatRial(item.unitPrice, { unit: false })}
       </span>,
@@ -84,7 +108,12 @@ export function PurchaseInvoice({ data }: { data: PurchaseInvoiceData }) {
   const summaryRows: SummaryRow[] = [
     { label: 'جمع بار', value: formatRial(purchase.subtotal, { unit: false }) },
     ...(purchase.expenseTotal > 0
-      ? [{ label: isStorage ? 'کرایه و مخارج (به بهای بار اضافه شده)' : 'کرایه و مخارج', value: formatRial(purchase.expenseTotal, { unit: false }) }]
+      ? [
+          {
+            label: isStorage ? 'کرایه و مخارج (به بهای بار اضافه شده)' : 'کرایه و مخارج',
+            value: formatRial(purchase.expenseTotal, { unit: false }),
+          },
+        ]
       : []),
   ]
 

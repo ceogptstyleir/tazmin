@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  quality:
+    name: Lint, typecheck, unit tests, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm format:check
+      - run: pnpm test
+      - name: Build
+        run: pnpm build
+        env:
+          # فقط برای ساخت؛ صفحه‌ای در زمان build رندر نمی‌شود و به دیتابیس وصل نمی‌شود
+          BETTER_AUTH_SECRET: ci-only-placeholder-not-a-real-secret-0123456789abcdef
+          BETTER_AUTH_URL: http://localhost:3000
+          DATABASE_URL: mysql://ci:ci@127.0.0.1:3306/ci
+
+  integration:
+    name: Integration tests (MySQL 8)
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: tazmin_test
+          MYSQL_USER: tazmin
+          MYSQL_PASSWORD: tazmin
+          MYSQL_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Apply migrations
+        run: node scripts/migrate.mjs
+        env:
+          DATABASE_URL: mysql://tazmin:tazmin@127.0.0.1:3306/tazmin_test
+      - name: Run integration + seed tests
+        run: pnpm test
+        env:
+          RUN_DB_TESTS: '1'
+          RUN_SEED: '1'
+          DATABASE_URL: mysql://tazmin:tazmin@127.0.0.1:3306/tazmin_test

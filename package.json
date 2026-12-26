@@ -1,15 +1,25 @@
 {
   "name": "tazmin-web",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
+  "packageManager": "pnpm@10.34.3",
+  "engines": {
+    "node": ">=20.9.0",
+    "pnpm": ">=10"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "node scripts/migrate.mjs"
+    "db:migrate": "node scripts/migrate.mjs",
+    "db:backup": "node scripts/backup.mjs",
+    "reset-password": "node scripts/reset-password.mjs"
   },
   "dependencies": {
     "better-auth": "^1.6.23",
@@ -17,7 +27,7 @@
     "drizzle-orm": "^0.45.2",
     "lucide-react": "^1.16.0",
     "mysql2": "^3.11.0",
-    "next": "16.2.6",
+    "next": "16.5.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "server-only": "^0.0.1",
@@ -30,7 +40,10 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "drizzle-kit": "^0.31.0",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "16.5.3",
     "postcss": "^8.5.0",
+    "prettier": "^3.10.3",
     "tailwindcss": "^4.2.0",
     "typescript": "5.7.3",
     "vitest": "^4.1.10"
