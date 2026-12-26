@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.woff binary
+*.png binary
+*.ico binary
+*.jpg binary
+pnpm-lock.yaml linguist-generated=true
